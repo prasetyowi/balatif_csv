@@ -8,7 +8,9 @@ const rbac_1 = require("../../middleware/rbac");
 const approvalService_1 = require("../approvals/approvalService");
 const auditService_1 = require("../trails/auditService");
 const time_1 = require("../../utils/time");
+const matchDiagnostics_1 = require("../lab/matchDiagnostics");
 const router = (0, express_1.Router)();
+const SAMPLE_NAME_REGEX = /^[A-Z0-9][A-Z0-9 ._()\-\/]{2,119}$/;
 const createSampleSchema = zod_1.z.object({
     sample_name: zod_1.z.string().min(3).max(120),
     product_id: zod_1.z.string().uuid().nullable().optional(),
@@ -17,6 +19,7 @@ const createSampleSchema = zod_1.z.object({
     shift: zod_1.z.enum(['SHIFT_1', 'SHIFT_2', 'SHIFT_3']),
     volume_ml: zod_1.z.number().min(0),
     test_type: zod_1.z.enum(['RUTIN', 'STABILITAS', 'RETAIN']),
+    priority: zod_1.z.enum(['NORMAL', 'URGENT']).optional().default('NORMAL'),
     notes: zod_1.z.string().max(500).nullable().optional(),
 });
 const reconcileSchema = zod_1.z.object({
@@ -36,24 +39,71 @@ router.get('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('QC
             where.push('s.shift = @shift');
             params.shift = req.query.shift;
         }
-        if (req.query.search) {
-            where.push('(LOWER(s.sample_name) LIKE LOWER(@q) OR LOWER(s.batch_no) LIKE LOWER(@q) OR LOWER(s.product_name) LIKE LOWER(@q))');
-            params.q = `%${req.query.search}%`;
+        if (req.query.priority) {
+            where.push('s.priority = @priority');
+            params.priority = req.query.priority;
         }
-        const rows = await db.query(`SELECT s.*, u.full_name AS sampled_by_name, u.username AS sampled_by_username,
-                lr.lab_results_id, lr.analyzed_at, lr.analyst_name, lr.match_status, lr.release_status,
-                m.machine_code
-         FROM qc_samples s
-         INNER JOIN mst_users u ON u.mst_users_id = s.sampled_by_id
-         LEFT JOIN lab_results lr ON lr.qc_sample_id = s.qc_samples_id
-         LEFT JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
-         WHERE ${where.join(' AND ')}
-         ORDER BY s.sampled_at DESC, s.qc_samples_id DESC`, params);
-        const enriched = rows.map((r) => ({
-            ...r,
-            waiting_time_minutes: r.analyzed_at ? (0, time_1.diffMinutes)(r.sampled_at, r.analyzed_at) : null,
-        }));
-        res.json({ data: enriched });
+        const dt = (0, database_1.parseDataTableQuery)(req.query, 'priority', 'DESC', 50, 200);
+        if (dt.search) {
+            where.push(`(LOWER(s.sample_name) LIKE LOWER(@q)
+            OR LOWER(s.batch_no) LIKE LOWER(@q)
+            OR LOWER(s.product_name) LIKE LOWER(@q)
+            OR LOWER(u.full_name) LIKE LOWER(@q)
+            OR LOWER(COALESCE(u_start.full_name, '')) LIKE LOWER(@q)
+            OR LOWER(COALESCE(m.machine_code, '')) LIKE LOWER(@q))`);
+            params.q = `%${dt.search}%`;
+        }
+        const qcSortMap = {
+            priority: `CASE WHEN s.priority = 'URGENT' THEN 0 ELSE 1 END ASC, s.sampled_at ${dt.sortDir}, s.qc_samples_id DESC`,
+            sample_name: `s.sample_name ${dt.sortDir}`,
+            product_name: `s.product_name ${dt.sortDir}`,
+            batch_no: `s.batch_no ${dt.sortDir}`,
+            status: `s.status ${dt.sortDir}`,
+            sampled_at: `s.sampled_at ${dt.sortDir}`,
+            started_at: `s.started_at ${dt.sortDir}`,
+            completed_at: `s.completed_at ${dt.sortDir}`,
+            waiting_time_minutes: `s.waiting_time_minutes ${dt.sortDir}`,
+            started_by_name: `u_start.full_name ${dt.sortDir}`,
+        };
+        const orderBySql = qcSortMap[dt.sortBy] || qcSortMap.priority;
+        const paged = await (0, database_1.queryPaged)(db, {
+            selectSql: `s.*, u.full_name AS sampled_by_name, u.username AS sampled_by_username,
+                    u_start.full_name AS started_by_name,
+                    lr.lab_results_id, lr.analyzed_at, lr.analyst_name, lr.match_status, lr.release_status,
+                    m.machine_code`,
+            fromWhereSql: `FROM qc_samples s
+                       INNER JOIN mst_users u ON u.mst_users_id = s.sampled_by_id
+                       LEFT JOIN mst_users u_start ON u_start.mst_users_id = s.started_by_id
+                       LEFT JOIN lab_results lr ON lr.qc_sample_id = s.qc_samples_id
+                       LEFT JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+                       WHERE ${where.join(' AND ')}`,
+            orderBySql,
+            params,
+            page: dt.page,
+            limit: dt.limit,
+        });
+        const enriched = paged.rows.map((r) => {
+            const endRef = r.started_at || r.completed_at || r.analyzed_at;
+            const waitMin = r.waiting_time_minutes !== null && r.waiting_time_minutes !== undefined
+                ? Number(r.waiting_time_minutes)
+                : endRef
+                    ? (0, time_1.diffMinutes)(r.sampled_at, endRef)
+                    : null;
+            const doneAt = r.completed_at || r.analyzed_at;
+            const testDurMin = r.started_at && doneAt ? (0, time_1.diffMinutes)(r.started_at, doneAt) : null;
+            return {
+                ...r,
+                waiting_time_minutes: waitMin,
+                testing_duration_minutes: testDurMin,
+            };
+        });
+        res.json({
+            data: enriched,
+            total: paged.total,
+            page: paged.page,
+            limit: paged.limit,
+            total_pages: paged.total_pages,
+        });
     }
     catch (err) {
         res.status(500).json({ error: err.message });
@@ -67,7 +117,13 @@ router.post('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('Q
             return;
         }
         const d = parsed.data;
-        const sampleName = d.sample_name.trim();
+        const sampleName = d.sample_name.trim().replace(/\s+/g, ' ').toUpperCase();
+        if (!SAMPLE_NAME_REGEX.test(sampleName)) {
+            res.status(400).json({
+                error: 'Format Sample Name tidak valid. Gunakan huruf/angka serta spasi, "-", "_", ".", "/", atau "( )" (min. 3 karakter, contoh: 0010148281 (11.06.26) atau PCT-B261201-S1).',
+            });
+            return;
+        }
         const db = await (0, database_1.getDb)();
         const dup = await db.queryOne(`SELECT qc_samples_id FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sampleName)`, { sampleName });
         if (dup) {
@@ -88,6 +144,7 @@ router.post('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('Q
                 test_type: d.test_type,
                 sampled_by_id: req.user.mst_users_id,
                 sampled_at: now,
+                priority: d.priority,
                 status: 'QUEUED',
                 security_level: 1,
                 notes: d.notes ?? null,
@@ -104,14 +161,16 @@ router.post('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('Q
                 entity_id: newId,
                 new_values: {
                     sample_name: sampleName,
+                    product_id: d.product_id ?? null,
                     product_name: d.product_name,
                     batch_no: d.batch_no,
                     shift: d.shift,
                     volume_ml: d.volume_ml,
                     test_type: d.test_type,
+                    priority: d.priority,
                     sampled_at: now,
                 },
-                notes: `Input sampling QC hulu (0-tier tanpa approval) untuk ${sampleName} (Batch ${d.batch_no})`,
+                notes: `Input sampling QC hulu (0-tier tanpa approval) untuk ${sampleName} (Batch ${d.batch_no}, Prioritas ${d.priority})`,
             }, tx);
             return newId;
         });
@@ -120,7 +179,61 @@ router.post('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('Q
             sample_name: sampleName,
             sampled_by: req.user.full_name,
             sampled_at: now,
+            priority: d.priority,
             status: 'QUEUED',
+        });
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+router.post('/samples/:id/start-test', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LAB_RESULTS', 'create'), async (req, res) => {
+    try {
+        const sampleId = String(req.params.id);
+        const db = await (0, database_1.getDb)();
+        const row = await db.queryOne(`SELECT * FROM qc_samples WHERE qc_samples_id = @id`, { id: sampleId });
+        if (!row) {
+            res.status(404).json({ error: 'Sampel QC tidak ditemukan' });
+            return;
+        }
+        if (row.status !== 'QUEUED') {
+            res.status(400).json({ error: `Sampel sudah berstatus ${row.status}, tidak dapat dimulai ulang` });
+            return;
+        }
+        const now = (0, time_1.formatWibTimestamp)();
+        const waitingTime = (0, time_1.diffMinutes)(row.sampled_at, now);
+        await (0, database_1.withTransaction)(async (tx) => {
+            await tx.execute(`UPDATE qc_samples
+           SET status = 'IN_PROGRESS',
+               started_at = @now,
+               started_by_id = @uid,
+               waiting_time_minutes = @waitMin
+           WHERE qc_samples_id = @id`, { id: sampleId, now, uid: req.user.mst_users_id, waitMin: waitingTime });
+            await (0, auditService_1.recordAudit)({
+                actor_user_id: req.user.mst_users_id,
+                actor_username: req.user.username,
+                actor_role: req.user.role_code,
+                ip_address: req.clientIp || '127.0.0.1',
+                module_name: 'QC_ANDON',
+                action_type: 'UPDATE',
+                entity_type: 'qc_samples',
+                entity_id: sampleId,
+                old_values: { status: row.status },
+                new_values: {
+                    status: 'IN_PROGRESS',
+                    started_at: now,
+                    started_by_id: req.user.mst_users_id,
+                    waiting_time_minutes: waitingTime,
+                },
+                notes: `Mulai pengujian lab untuk sampel ${row.sample_name} (Buffer wait ${waitingTime} menit)`,
+            }, tx);
+        });
+        res.json({
+            ok: true,
+            qc_samples_id: sampleId,
+            status: 'IN_PROGRESS',
+            started_at: now,
+            waiting_time_minutes: waitingTime,
         });
     }
     catch (err) {
@@ -130,23 +243,74 @@ router.post('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('Q
 router.get('/unmatched', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('QC_ANDON', 'view'), async (req, res) => {
     try {
         const db = await (0, database_1.getDb)();
-        const rows = await db.query(`SELECT lr.lab_results_id, lr.sample_name, lr.result_id, lr.analyst_name, lr.analyzed_at,
-                lr.pdf_original_filename, lr.sha256_checksum, lr.match_status,
-                lr.requested_sample_name, lr.requested_qc_sample_id, lr.rematch_reason,
-                lr.rematch_requested_at, lr.rejection_note,
-                req_u.full_name AS rematch_requested_by_name,
-                ta.trx_approvals_id AS pending_rematch_approval_id,
-                m.machine_code, m.machine_name
-         FROM lab_results lr
-         INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
-         LEFT JOIN mst_users req_u ON req_u.mst_users_id = lr.rematch_requested_by_id
-         LEFT JOIN trx_approvals ta
-           ON ta.entity_type = 'LAB_RESULT_REMATCH'
-          AND ta.entity_id = lr.lab_results_id
-          AND ta.status = 'PENDING'
-         WHERE lr.match_status = 'UNMATCHED' AND lr.security_level <= @maxSec
-         ORDER BY lr.ingested_at DESC`, { maxSec: req.user.security_level });
-        res.json({ data: rows });
+        const dt = (0, database_1.parseDataTableQuery)(req.query, 'ingested_at', 'DESC', 50, 200);
+        const where = ["lr.match_status = 'UNMATCHED'", 'lr.security_level <= @maxSec'];
+        const params = { maxSec: req.user.security_level };
+        if (dt.search) {
+            where.push(`(LOWER(lr.sample_name) LIKE LOWER(@q)
+            OR LOWER(lr.analyst_name) LIKE LOWER(@q)
+            OR LOWER(m.machine_code) LIKE LOWER(@q)
+            OR LOWER(COALESCE(lr.requested_sample_name, '')) LIKE LOWER(@q)
+            OR LOWER(lr.pdf_original_filename) LIKE LOWER(@q))`);
+            params.q = `%${dt.search}%`;
+        }
+        const sortMap = {
+            ingested_at: `lr.ingested_at ${dt.sortDir}`,
+            analyzed_at: `lr.analyzed_at ${dt.sortDir}`,
+            sample_name: `lr.sample_name ${dt.sortDir}`,
+            machine_code: `m.machine_code ${dt.sortDir}`,
+            analyst_name: `lr.analyst_name ${dt.sortDir}`,
+        };
+        const orderBySql = sortMap[dt.sortBy] || sortMap.ingested_at;
+        const [paged, globalCount] = await Promise.all([
+            (0, database_1.queryPaged)(db, {
+                selectSql: `lr.lab_results_id, lr.sample_name, lr.result_id, lr.analyst_name, lr.analyst_user_id, lr.analyzed_at,
+                      lr.pdf_original_filename, lr.sha256_checksum, lr.match_status,
+                      lr.requested_sample_name, lr.requested_qc_sample_id, lr.rematch_reason,
+                      lr.rematch_requested_at, lr.rejection_note,
+                      req_u.full_name AS rematch_requested_by_name,
+                      ta.trx_approvals_id AS pending_rematch_approval_id,
+                      m.machine_code, m.machine_name`,
+                fromWhereSql: `FROM lab_results lr
+                         INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+                         LEFT JOIN mst_users req_u ON req_u.mst_users_id = lr.rematch_requested_by_id
+                         LEFT JOIN trx_approvals ta
+                           ON ta.entity_type = 'LAB_RESULT_REMATCH'
+                          AND ta.entity_id = lr.lab_results_id
+                          AND ta.status = 'PENDING'
+                         WHERE ${where.join(' AND ')}`,
+                orderBySql,
+                params,
+                page: dt.page,
+                limit: dt.limit,
+            }),
+            db.queryOne(`SELECT COUNT(*) AS total FROM lab_results WHERE match_status = 'UNMATCHED' AND security_level <= @maxSec`, { maxSec: req.user.security_level }),
+        ]);
+        const allQcSamples = paged.rows.length > 0
+            ? await db.query(`SELECT qc_samples_id, sample_name, product_name, batch_no, status FROM qc_samples ORDER BY sampled_at DESC`)
+            : [];
+        const enriched = paged.rows.map((u) => {
+            const nearMatches = (0, matchDiagnostics_1.findNearQcSampleMatches)(allQcSamples, String(u.sample_name || ''));
+            return {
+                ...u,
+                near_qc_candidates: nearMatches,
+                mismatch_reason: (0, matchDiagnostics_1.buildUnmatchedDiagnosticMessage)({
+                    parsedSampleName: String(u.sample_name || ''),
+                    machineCode: String(u.machine_code || ''),
+                    analystName: u.analyst_name,
+                    analystUserId: u.analyst_user_id,
+                    nearMatches,
+                }),
+            };
+        });
+        res.json({
+            data: enriched,
+            total: paged.total,
+            unmatched_total: Number(globalCount?.total ?? paged.total),
+            page: paged.page,
+            limit: paged.limit,
+            total_pages: paged.total_pages,
+        });
     }
     catch (err) {
         res.status(500).json({ error: err.message });
@@ -200,7 +364,15 @@ router.post('/reconcile/:labResultId', auth_1.requireAuth, (0, rbac_1.requireMen
                 now,
                 reason: parsed.data.reconcile_reason.trim(),
             });
-            await tx.execute(`UPDATE qc_samples SET status = 'RECONCILED' WHERE qc_samples_id = @qcId`, { qcId: qcRow.qc_samples_id });
+            const waitMin = qcRow.started_at
+                ? (0, time_1.diffMinutes)(qcRow.sampled_at, qcRow.started_at)
+                : (0, time_1.diffMinutes)(qcRow.sampled_at, labRow.analyzed_at);
+            await tx.execute(`UPDATE qc_samples
+           SET status = 'RECONCILED',
+               started_at = COALESCE(started_at, @analyzedAt),
+               completed_at = COALESCE(completed_at, @analyzedAt),
+               waiting_time_minutes = COALESCE(waiting_time_minutes, @waitMin)
+           WHERE qc_samples_id = @qcId`, { qcId: qcRow.qc_samples_id, analyzedAt: labRow.analyzed_at, waitMin });
             await tx.insert('trx_approvals', {
                 entity_type: 'LAB_RESULT_REMATCH',
                 entity_id: labResultId,

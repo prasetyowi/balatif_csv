@@ -34,14 +34,42 @@ function buildTree(rows) {
     }
     return roots;
 }
-router.get('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_MENUS', 'view'), async (_req, res) => {
+router.get('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_MENUS', 'view'), async (req, res) => {
     try {
         const db = await (0, database_1.getDb)();
-        const rows = await db.query(`SELECT mst_menus_id, parent_id, menu_level, menu_code, menu_name, route_path, icon_name, sort_order, is_active
-         FROM mst_menus
-         ORDER BY menu_level ASC, sort_order ASC, mst_menus_id ASC`);
-        const normalized = rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
-        res.json({ flat: normalized, tree: buildTree(normalized) });
+        const dt = (0, database_1.parseDataTableQuery)(req.query, 'hierarchy', 'ASC', 50, 200);
+        const where = ['1=1'];
+        const params = {};
+        if (dt.search) {
+            where.push(`(LOWER(menu_code) LIKE LOWER(@q)
+            OR LOWER(menu_name) LIKE LOWER(@q)
+            OR LOWER(route_path) LIKE LOWER(@q))`);
+            params.q = `%${dt.search}%`;
+        }
+        const sortMap = {
+            hierarchy: `menu_level ${dt.sortDir}, sort_order ASC, mst_menus_id ASC`,
+            menu_code: `menu_code ${dt.sortDir}`,
+            menu_name: `menu_name ${dt.sortDir}`,
+            sort_order: `sort_order ${dt.sortDir}, menu_level ASC`,
+        };
+        const orderBySql = sortMap[dt.sortBy] || sortMap.hierarchy;
+        const paged = await (0, database_1.queryPaged)(db, {
+            selectSql: `mst_menus_id, parent_id, menu_level, menu_code, menu_name, route_path, icon_name, sort_order, is_active`,
+            fromWhereSql: `FROM mst_menus WHERE ${where.join(' AND ')}`,
+            orderBySql,
+            params,
+            page: dt.page,
+            limit: dt.limit,
+        });
+        const normalized = paged.rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
+        res.json({
+            flat: normalized,
+            tree: buildTree(normalized),
+            total: paged.total,
+            page: paged.page,
+            limit: paged.limit,
+            total_pages: paged.total_pages,
+        });
     }
     catch (err) {
         res.status(500).json({ error: err.message });

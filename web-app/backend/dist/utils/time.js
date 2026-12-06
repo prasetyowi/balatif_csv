@@ -56,9 +56,14 @@ function diffMinutes(startIso, endIso) {
     return Math.round(((e.getTime() - s.getTime()) / 60000) * 100) / 100;
 }
 function parseTimestamp(value) {
-    // Handle 'YYYY-MM-DD HH:mm:ss.SSS' as +07:00 if no timezone suffix present
-    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(value) && !/[Zz]|[+-]\d{2}:?\d{2}$/.test(value)) {
-        return new Date(value.replace(' ', 'T') + '+07:00');
+    // All naive DB/WIB strings ('YYYY-MM-DD HH:mm:ss.SSS') and mssql Date values
+    // carry WIB (+07:00) wall-clock digits stored as UTC epoch in Node.
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)) {
+        return new Date(value.replace(' ', 'T') + 'Z');
+    }
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?[+-]\d{2}:?\d{2}$/.test(value)) {
+        const parsed = new Date(value);
+        return new Date(parsed.getTime() + WIB_OFFSET_MS);
     }
     return new Date(value);
 }

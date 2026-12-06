@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { PackageCheck, Plus } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
 import { useAuth } from '../../context/AuthContext';
 
 interface ProductRow {
@@ -21,6 +22,13 @@ interface ProductRow {
 export const ProductsPage: React.FC = () => {
   const { can } = useAuth();
   const [rows, setRows] = useState<ProductRow[]>([]);
+  const [totalRows, setTotalRows] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('product_code');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -35,18 +43,43 @@ export const ProductsPage: React.FC = () => {
     sop_reference: '',
   });
 
-  const loadProducts = async () => {
+  const loadProducts = async (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setLoading(true);
     try {
-      const res = await apiFetch<{ data: ProductRow[] }>('/api/production/products');
+      const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const res = await apiFetch<{
+        data: ProductRow[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/production/products?${p.toString()}`);
       setRows(res.data);
+      setTotalRows(Number(res.total ?? res.data.length));
+      setPage(Number(res.page ?? nextPage));
+      setTotalPages(Number(res.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadProducts();
+    loadProducts(1);
   }, []);
 
   const openCreate = () => {
@@ -146,6 +179,37 @@ export const ProductsPage: React.FC = () => {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <DataTableToolbar
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Ketik Kode Produk, Nama Obat, Bentuk, Ref SOP lalu klik Cari..."
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortOptions={[
+            { value: 'product_code', label: 'Urut: Kode Produk' },
+            { value: 'product_name', label: 'Urut: Nama Produk' },
+            { value: 'dosage_form', label: 'Urut: Bentuk Sediaan' },
+            { value: 'std_tablet_weight_mg', label: 'Urut: Bobot Standar' },
+            { value: 'approval_status', label: 'Urut: Status Approval' },
+          ]}
+          sortDir={sortDir}
+          onSortDirChange={setSortDir}
+          onSubmit={() => loadProducts(1)}
+          onReset={() => {
+            setSearch('');
+            setSortBy('product_code');
+            setSortDir('ASC');
+            setPage(1);
+            loadProducts(1, '', 'product_code', 'ASC');
+          }}
+          loading={loading}
+          shownCount={rows.length}
+          totalCount={totalRows}
+          page={page}
+          totalPages={totalPages}
+          onPageChange={(nextPage) => loadProducts(nextPage)}
+          limit={50}
+        />
         <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">

@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { getDb, withTransaction } from '../../config/database';
+import { getDb, parseDataTableQuery, queryPaged, withTransaction } from '../../config/database';
 import { requireAuth } from '../../middleware/auth';
 import { requireMenuPermission } from '../../middleware/rbac';
 import { recordAudit } from '../trails/auditService';
@@ -41,10 +41,29 @@ router.get(
   '/',
   requireAuth,
   requireMenuPermission('MASTER_MENUS', 'view'),
-  async (_req: Request, res: Response) => {
+  async (req: Request, res: Response) => {
     try {
       const db = await getDb();
-      const rows = await db.query<{
+      const dt = parseDataTableQuery(req.query, 'hierarchy', 'ASC', 50, 200);
+      const where: string[] = ['1=1'];
+      const params: Record<string, unknown> = {};
+      if (dt.search) {
+        where.push(
+          `(LOWER(menu_code) LIKE LOWER(@q)
+            OR LOWER(menu_name) LIKE LOWER(@q)
+            OR LOWER(route_path) LIKE LOWER(@q))`
+        );
+        params.q = `%${dt.search}%`;
+      }
+      const sortMap: Record<string, string> = {
+        hierarchy: `menu_level ${dt.sortDir}, sort_order ASC, mst_menus_id ASC`,
+        menu_code: `menu_code ${dt.sortDir}`,
+        menu_name: `menu_name ${dt.sortDir}`,
+        sort_order: `sort_order ${dt.sortDir}, menu_level ASC`,
+      };
+      const orderBySql = sortMap[dt.sortBy] || sortMap.hierarchy;
+
+      const paged = await queryPaged<{
         mst_menus_id: string;
         parent_id: string | null;
         menu_level: number;
@@ -54,13 +73,23 @@ router.get(
         icon_name: string | null;
         sort_order: number;
         is_active: number | boolean;
-      }>(
-        `SELECT mst_menus_id, parent_id, menu_level, menu_code, menu_name, route_path, icon_name, sort_order, is_active
-         FROM mst_menus
-         ORDER BY menu_level ASC, sort_order ASC, mst_menus_id ASC`
-      );
-      const normalized = rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
-      res.json({ flat: normalized, tree: buildTree(normalized) });
+      }>(db, {
+        selectSql: `mst_menus_id, parent_id, menu_level, menu_code, menu_name, route_path, icon_name, sort_order, is_active`,
+        fromWhereSql: `FROM mst_menus WHERE ${where.join(' AND ')}`,
+        orderBySql,
+        params,
+        page: dt.page,
+        limit: dt.limit,
+      });
+      const normalized = paged.rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) }));
+      res.json({
+        flat: normalized,
+        tree: buildTree(normalized),
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }

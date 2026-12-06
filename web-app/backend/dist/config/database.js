@@ -6,6 +6,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.getDb = getDb;
 exports.withTransaction = withTransaction;
 exports.testDatabaseConnection = testDatabaseConnection;
+exports.buildLimitClauses = buildLimitClauses;
+exports.parseDataTableQuery = parseDataTableQuery;
+exports.queryPaged = queryPaged;
 exports.closeDatabase = closeDatabase;
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
@@ -193,6 +196,53 @@ async function testDatabaseConnection() {
     const client = await getDb();
     await client.query('SELECT 1 AS ok');
     return { driver: env_1.env.dbDriver, ok: true };
+}
+function buildLimitClauses(rawLimit, maxLimit = 500) {
+    if (rawLimit === undefined || rawLimit === null || rawLimit === '') {
+        return { topClause: '', limitClause: '' };
+    }
+    const n = Math.min(Math.max(Math.floor(Number(rawLimit) || 10), 1), maxLimit);
+    return env_1.env.dbDriver === 'mssql'
+        ? { topClause: `TOP (${n}) `, limitClause: '' }
+        : { topClause: '', limitClause: ` LIMIT ${n}` };
+}
+function parseDataTableQuery(query, defaultSortBy, defaultSortDir = 'DESC', defaultLimit = 50, maxLimit = 200) {
+    const limit = query.limit !== undefined && query.limit !== ''
+        ? Math.min(Math.max(Math.floor(Number(query.limit) || defaultLimit), 1), maxLimit)
+        : defaultLimit;
+    const page = query.page !== undefined && query.page !== ''
+        ? Math.max(Math.floor(Number(query.page) || 1), 1)
+        : 1;
+    const offset = (page - 1) * limit;
+    const search = typeof query.search === 'string' ? query.search.trim() : '';
+    const rawDir = typeof query.sort_dir === 'string' ? query.sort_dir.trim().toUpperCase() : '';
+    const sortDir = rawDir === 'ASC' || rawDir === 'DESC' ? rawDir : defaultSortDir;
+    const sortBy = typeof query.sort_by === 'string' && query.sort_by.trim()
+        ? query.sort_by.trim()
+        : defaultSortBy;
+    return { page, limit, offset, search, sortBy, sortDir };
+}
+async function queryPaged(db, opts) {
+    const offset = (opts.page - 1) * opts.limit;
+    let dataSql;
+    if (env_1.env.dbDriver === 'mssql') {
+        if (offset === 0) {
+            dataSql = `SELECT TOP (${opts.limit}) ${opts.selectSql} ${opts.fromWhereSql} ORDER BY ${opts.orderBySql}`;
+        }
+        else {
+            dataSql = `SELECT ${opts.selectSql} ${opts.fromWhereSql} ORDER BY ${opts.orderBySql} OFFSET ${offset} ROWS FETCH NEXT ${opts.limit} ROWS ONLY`;
+        }
+    }
+    else {
+        dataSql = `SELECT ${opts.selectSql} ${opts.fromWhereSql} ORDER BY ${opts.orderBySql} LIMIT ${opts.limit} OFFSET ${offset}`;
+    }
+    const [rows, countRow] = await Promise.all([
+        db.query(dataSql, opts.params),
+        db.queryOne(`SELECT COUNT(*) AS total ${opts.fromWhereSql}`, opts.params),
+    ]);
+    const total = Number(countRow?.total ?? rows.length);
+    const total_pages = Math.max(1, Math.ceil(total / opts.limit));
+    return { rows, total, page: opts.page, limit: opts.limit, total_pages };
 }
 function closeDatabase() {
     if (sqliteDb) {

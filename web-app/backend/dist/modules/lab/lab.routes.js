@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.parseMultiStatusParam = parseMultiStatusParam;
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
@@ -14,8 +15,48 @@ const env_1 = require("../../config/env");
 const auth_1 = require("../../middleware/auth");
 const rbac_1 = require("../../middleware/rbac");
 const approvalService_1 = require("../approvals/approvalService");
+const calibrations_routes_1 = require("../calibrations/calibrations.routes");
 const auditService_1 = require("../trails/auditService");
 const time_1 = require("../../utils/time");
+const matchDiagnostics_1 = require("./matchDiagnostics");
+const VALID_MATCH_STATUSES = new Set(['MATCHED', 'UNMATCHED', 'RECONCILED']);
+const VALID_RELEASE_STATUSES = new Set(['PENDING_SPV', 'PENDING_PM', 'RELEASED', 'REJECTED']);
+function parseMultiStatusParam(raw, allowed) {
+    const parts = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? [raw] : [];
+    const cleaned = parts
+        .flatMap((p) => p.split(','))
+        .map((v) => v.trim().toUpperCase())
+        .filter((v) => v && allowed.has(v));
+    return Array.from(new Set(cleaned));
+}
+function normalizePersonName(name) {
+    return name
+        .replace(/\([^)]*\)/g, ' ')
+        .split(',')[0]
+        .replace(/[^a-zA-Z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+}
+async function resolveAnalystUserId(db, analystName) {
+    const raw = analystName.trim();
+    if (!raw || raw.toLowerCase() === 'unknown analyst')
+        return null;
+    const exact = await db.queryOne(`SELECT mst_users_id FROM mst_users
+     WHERE is_active = 1 AND (LOWER(full_name) = LOWER(@name) OR LOWER(username) = LOWER(@name))`, { name: raw });
+    if (exact)
+        return exact.mst_users_id;
+    const normInput = normalizePersonName(raw);
+    if (!normInput || normInput.length < 3)
+        return null;
+    const users = await db.query(`SELECT mst_users_id, username, full_name FROM mst_users WHERE is_active = 1`);
+    const candidates = users.filter((u) => {
+        const normFull = normalizePersonName(u.full_name);
+        const normUser = u.username.toLowerCase();
+        return normFull === normInput || normUser === normInput;
+    });
+    return candidates.length === 1 ? candidates[0].mst_users_id : null;
+}
 const router = (0, express_1.Router)();
 const upload = (0, multer_1.default)({ storage: multer_1.default.memoryStorage(), limits: { fileSize: 30 * 1024 * 1024 } });
 const requestRematchSchema = zod_1.z.object({
@@ -82,23 +123,45 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
         const db = await (0, database_1.getDb)();
         const machine = await db.queryOne(`SELECT mst_machines_id, machine_code FROM mst_machines WHERE UPPER(machine_code) = @code`, { code: machineCode });
         if (!machine) {
-            res.status(404).json({ error: `Mesin/Instrumen '${machineCode}' tidak ditemukan di Master Mesin` });
+            res.status(404).json({
+                error: `Mesin/Instrumen tidak cocok: kode '${machineCode}' (dari file '${originalFilename}', detected_instrument_code='${body.detected_instrument_code || '-'}', instrument_type='${body.instrument_type || '-'}') tidak ditemukan di Master Mesin (mst_machines).`,
+            });
             return;
         }
         const analystName = String(body.analyst_name || 'Unknown Analyst').trim();
-        const analystUser = await db.queryOne(`SELECT mst_users_id FROM mst_users WHERE LOWER(full_name) = LOWER(@name) OR LOWER(username) = LOWER(@name)`, { name: analystName });
-        const qcSample = await db.queryOne(`SELECT qc_samples_id, sample_name, status FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sampleName)`, { sampleName });
+        const analystUserId = await resolveAnalystUserId(db, analystName);
+        const qcSample = await db.queryOne(`SELECT qc_samples_id, sample_name, status, sampled_at, started_at FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sampleName)`, { sampleName });
         const matchStatus = qcSample ? 'MATCHED' : 'UNMATCHED';
+        let nearMatches = [];
+        let matchDetail;
+        if (qcSample) {
+            matchDetail = `Sample Name '${sampleName}' cocok dengan qc_samples (id: ${qcSample.qc_samples_id}); Mesin '${machine.machine_code}' cocok di Master Mesin.`;
+        }
+        else {
+            const allQcSamples = await db.query(`SELECT qc_samples_id, sample_name, product_name, batch_no, status FROM qc_samples ORDER BY sampled_at DESC`);
+            nearMatches = (0, matchDiagnostics_1.findNearQcSampleMatches)(allQcSamples, sampleName);
+            matchDetail = (0, matchDiagnostics_1.buildUnmatchedDiagnosticMessage)({
+                parsedSampleName: sampleName,
+                machineCode: machine.machine_code,
+                analystName,
+                analystUserId,
+                nearMatches,
+            });
+        }
         const relStoragePath = storePdfReadOnly(pdfBuffer, originalFilename, computedSha256);
         const now = (0, time_1.formatWibTimestamp)();
         const analyzedAt = body.analyzed_at ? String(body.analyzed_at) : now;
+        const detectedInstrumentCode = body.detected_instrument_code
+            ? String(body.detected_instrument_code).trim().toUpperCase()
+            : null;
         const labResultId = await (0, database_1.withTransaction)(async (tx) => {
             const newId = await tx.insert('lab_results', {
                 qc_sample_id: qcSample ? qcSample.qc_samples_id : null,
                 sample_name: sampleName,
                 result_id: body.result_id ? String(body.result_id) : null,
+                detected_instrument_code: detectedInstrumentCode,
                 machine_id: machine.mst_machines_id,
-                analyst_user_id: analystUser ? analystUser.mst_users_id : null,
+                analyst_user_id: analystUserId,
                 analyst_name: analystName,
                 analyzed_at: analyzedAt,
                 vial_no: body.vial_no ? String(body.vial_no) : null,
@@ -121,12 +184,20 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
                 ingested_at: now,
             });
             if (qcSample) {
-                await tx.execute(`UPDATE qc_samples SET status = 'ANALYZED' WHERE qc_samples_id = @id AND status = 'QUEUED'`, { id: qcSample.qc_samples_id });
+                const waitMin = qcSample.started_at
+                    ? (0, time_1.diffMinutes)(qcSample.sampled_at, qcSample.started_at)
+                    : (0, time_1.diffMinutes)(qcSample.sampled_at, analyzedAt);
+                await tx.execute(`UPDATE qc_samples
+             SET status = 'ANALYZED',
+                 started_at = COALESCE(started_at, @analyzedAt),
+                 completed_at = @analyzedAt,
+                 waiting_time_minutes = COALESCE(waiting_time_minutes, @waitMin)
+             WHERE qc_samples_id = @id AND status IN ('QUEUED', 'IN_PROGRESS')`, { id: qcSample.qc_samples_id, analyzedAt, waitMin });
                 // Start 2-tier Release workflow: PENDING_SPV -> PENDING_PM -> RELEASED
                 await approvalService_1.ApprovalService.enqueueStep({
                     entity_type: 'LAB_RESULT_RELEASE',
                     entity_id: newId,
-                    submitted_by_id: analystUser ? analystUser.mst_users_id : null,
+                    submitted_by_id: analystUserId,
                     required_approval_level: 1,
                     step_order: 1,
                     note: `Rilis hasil uji ${sampleName} (${machine.machine_code})`,
@@ -149,15 +220,22 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
                     release_status: 'PENDING_SPV',
                     pdf_storage_path: relStoragePath,
                 },
-                notes: `Ingest otomatis PDF ${originalFilename} dari ${machine.machine_code} (${matchStatus})`,
+                notes: matchStatus === 'UNMATCHED'
+                    ? `Ingest otomatis PDF ${originalFilename} dari ${machine.machine_code} (UNMATCHED): ${matchDetail}`
+                    : `Ingest otomatis PDF ${originalFilename} dari ${machine.machine_code} (${matchStatus})`,
             }, tx);
             return newId;
         });
         res.status(201).json({
             lab_results_id: labResultId,
             sample_name: sampleName,
+            machine_code: machine.machine_code,
+            analyst_name: analystName,
+            analyst_matched: Boolean(analystUserId),
             qc_sample_id: qcSample?.qc_samples_id ?? null,
             match_status: matchStatus,
+            match_detail: matchDetail,
+            near_qc_candidates: nearMatches,
             release_status: 'PENDING_SPV',
             sha256_checksum: computedSha256,
             pdf_storage_path: relStoragePath,
@@ -258,41 +336,145 @@ router.get('/results', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LA
         const db = await (0, database_1.getDb)();
         const where = ['lr.security_level <= @maxSec'];
         const params = { maxSec: req.user.security_level };
-        if (req.query.match_status) {
-            where.push('lr.match_status = @matchStatus');
-            params.matchStatus = req.query.match_status;
+        const matchStatuses = parseMultiStatusParam(req.query.match_status, VALID_MATCH_STATUSES);
+        if (matchStatuses.length > 0) {
+            const ph = matchStatuses.map((st, idx) => {
+                const k = `matchStatus_${idx}`;
+                params[k] = st;
+                return `@${k}`;
+            });
+            where.push(`lr.match_status IN (${ph.join(', ')})`);
         }
-        if (req.query.release_status) {
-            where.push('lr.release_status = @releaseStatus');
-            params.releaseStatus = req.query.release_status;
+        const releaseStatuses = parseMultiStatusParam(req.query.release_status, VALID_RELEASE_STATUSES);
+        if (releaseStatuses.length > 0) {
+            const ph = releaseStatuses.map((st, idx) => {
+                const k = `releaseStatus_${idx}`;
+                params[k] = st;
+                return `@${k}`;
+            });
+            where.push(`lr.release_status IN (${ph.join(', ')})`);
         }
         if (req.query.format_version) {
             where.push('lr.format_version = @fmt');
             params.fmt = req.query.format_version;
         }
-        if (req.query.search) {
-            where.push('(LOWER(lr.sample_name) LIKE LOWER(@q) OR LOWER(lr.analyst_name) LIKE LOWER(@q) OR LOWER(m.machine_code) LIKE LOWER(@q))');
-            params.q = `%${req.query.search}%`;
+        const dt = (0, database_1.parseDataTableQuery)(req.query, 'analyzed_at', 'DESC', 50, 200);
+        if (dt.search) {
+            where.push(`(LOWER(lr.sample_name) LIKE LOWER(@q)
+            OR LOWER(lr.analyst_name) LIKE LOWER(@q)
+            OR LOWER(m.machine_code) LIKE LOWER(@q)
+            OR LOWER(COALESCE(lr.result_id, '')) LIKE LOWER(@q)
+            OR LOWER(COALESCE(qc.batch_no, '')) LIKE LOWER(@q)
+            OR LOWER(COALESCE(qc.product_name, '')) LIKE LOWER(@q)
+            OR LOWER(COALESCE(u_start.full_name, '')) LIKE LOWER(@q))`);
+            params.q = `%${dt.search}%`;
         }
-        const rows = await db.query(`SELECT lr.*, m.machine_code, m.machine_name, m.generation_tag,
-                qc.batch_no, qc.product_name, qc.shift, qc.sampled_at,
-                rev.full_name AS reviewed_by_name,
-                rel.full_name AS released_by_name,
-                ta.trx_approvals_id AS pending_approval_id,
-                ta.required_approval_level AS pending_approval_level,
-                ta.submitted_by_id AS pending_submitted_by_id
-         FROM lab_results lr
-         INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
-         LEFT JOIN qc_samples qc ON qc.qc_samples_id = lr.qc_sample_id
-         LEFT JOIN mst_users rev ON rev.mst_users_id = lr.reviewed_by_id
-         LEFT JOIN mst_users rel ON rel.mst_users_id = lr.released_by_id
-         LEFT JOIN trx_approvals ta
-           ON ta.entity_type = 'LAB_RESULT_RELEASE'
-          AND ta.entity_id = lr.lab_results_id
-          AND ta.status = 'PENDING'
-         WHERE ${where.join(' AND ')}
-         ORDER BY lr.analyzed_at DESC, lr.lab_results_id DESC`, params);
-        res.json({ data: rows });
+        const labSortMap = {
+            analyzed_at: `lr.analyzed_at ${dt.sortDir}, lr.lab_results_id DESC`,
+            sample_name: `lr.sample_name ${dt.sortDir}`,
+            machine_code: `m.machine_code ${dt.sortDir}`,
+            analyst_name: `lr.analyst_name ${dt.sortDir}`,
+            match_status: `lr.match_status ${dt.sortDir}`,
+            release_status: `lr.release_status ${dt.sortDir}`,
+            sampled_at: `qc.sampled_at ${dt.sortDir}`,
+            started_at: `qc.started_at ${dt.sortDir}`,
+            completed_at: `qc.completed_at ${dt.sortDir}`,
+            waiting_time_minutes: `qc.waiting_time_minutes ${dt.sortDir}`,
+            started_by_name: `u_start.full_name ${dt.sortDir}`,
+        };
+        const orderBySql = labSortMap[dt.sortBy] || labSortMap.analyzed_at;
+        const paged = await (0, database_1.queryPaged)(db, {
+            selectSql: `lr.*, m.machine_code, m.machine_name, m.brand_model, m.generation_tag,
+                    qc.batch_no, qc.product_name, qc.shift, qc.sampled_at,
+                    qc.started_at, qc.completed_at, qc.waiting_time_minutes AS qc_waiting_time_minutes,
+                    u_start.full_name AS started_by_name,
+                    rev.full_name AS reviewed_by_name,
+                    rel.full_name AS released_by_name,
+                    ta.trx_approvals_id AS pending_approval_id,
+                    ta.required_approval_level AS pending_approval_level,
+                    ta.submitted_by_id AS pending_submitted_by_id`,
+            fromWhereSql: `FROM lab_results lr
+                       INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+                       LEFT JOIN qc_samples qc ON qc.qc_samples_id = lr.qc_sample_id
+                       LEFT JOIN mst_users u_start ON u_start.mst_users_id = qc.started_by_id
+                       LEFT JOIN mst_users rev ON rev.mst_users_id = lr.reviewed_by_id
+                       LEFT JOIN mst_users rel ON rel.mst_users_id = lr.released_by_id
+                       LEFT JOIN trx_approvals ta
+                         ON ta.entity_type = 'LAB_RESULT_RELEASE'
+                        AND ta.entity_id = lr.lab_results_id
+                        AND ta.status = 'PENDING'
+                       WHERE ${where.join(' AND ')}`,
+            orderBySql,
+            params,
+            page: dt.page,
+            limit: dt.limit,
+        });
+        const hasUnmatched = paged.rows.some((r) => r.match_status === 'UNMATCHED');
+        const [allCalibrations, rejectedRows, allQcSamples] = await Promise.all([
+            db.query(`SELECT * FROM lab_calibrations WHERE approval_status = 'APPROVED' ORDER BY last_qualification_date DESC`),
+            db.query(`SELECT ta.entity_id, ta.step_order, ta.decided_at,
+                  u.full_name AS rejected_by_name, u.username AS rejected_by_username,
+                  rol.role_name AS rejected_by_role
+           FROM trx_approvals ta
+           LEFT JOIN mst_users u ON u.mst_users_id = ta.approver_id
+           LEFT JOIN mst_roles rol ON rol.mst_roles_id = u.role_id
+           WHERE ta.entity_type = 'LAB_RESULT_RELEASE' AND ta.status = 'REJECTED'
+           ORDER BY ta.decided_at DESC`),
+            hasUnmatched
+                ? db.query(`SELECT qc_samples_id, sample_name, product_name, batch_no, status FROM qc_samples ORDER BY sampled_at DESC`)
+                : Promise.resolve([]),
+        ]);
+        const rejectedMap = new Map();
+        for (const rr of rejectedRows) {
+            const key = String(rr.entity_id).toLowerCase();
+            if (!rejectedMap.has(key)) {
+                rejectedMap.set(key, rr);
+            }
+        }
+        const enriched = paged.rows.map((r) => {
+            const cal = (0, calibrations_routes_1.resolveCalibrationOnTestDate)(allCalibrations, r.machine_id, (0, time_1.toDateOnlyStr)(r.analyzed_at));
+            const rej = rejectedMap.get(String(r.lab_results_id).toLowerCase());
+            const waitMin = r.qc_waiting_time_minutes !== null && r.qc_waiting_time_minutes !== undefined
+                ? Number(r.qc_waiting_time_minutes)
+                : r.sampled_at
+                    ? (0, time_1.diffMinutes)(r.sampled_at, r.started_at || r.analyzed_at)
+                    : null;
+            const nearMatches = r.match_status === 'UNMATCHED'
+                ? (0, matchDiagnostics_1.findNearQcSampleMatches)(allQcSamples, String(r.sample_name || ''))
+                : [];
+            const mismatchReason = r.match_status === 'UNMATCHED'
+                ? (0, matchDiagnostics_1.buildUnmatchedDiagnosticMessage)({
+                    parsedSampleName: String(r.sample_name || ''),
+                    machineCode: String(r.machine_code || ''),
+                    analystName: r.analyst_name,
+                    analystUserId: r.analyst_user_id,
+                    nearMatches,
+                })
+                : null;
+            return {
+                ...r,
+                sampled_at: r.sampled_at || null,
+                started_at: r.started_at || null,
+                completed_at: r.completed_at || null,
+                started_by_name: r.started_by_name || null,
+                waiting_time_minutes: waitMin,
+                rejected_by_name: rej?.rejected_by_name || null,
+                rejected_by_username: rej?.rejected_by_username || null,
+                rejected_by_role: rej?.rejected_by_role || null,
+                rejected_at: rej?.decided_at || null,
+                mismatch_reason: mismatchReason,
+                calibration_status_on_test_date: cal.status,
+                calibration_certificate_no: cal.certificate_no,
+                calibration_valid_until: cal.valid_until,
+            };
+        });
+        res.json({
+            data: enriched,
+            total: paged.total,
+            page: paged.page,
+            limit: paged.limit,
+            total_pages: paged.total_pages,
+        });
     }
     catch (err) {
         res.status(500).json({ error: err.message });

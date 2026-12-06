@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Analisis Kebutuhan Sistem Traceability &amp; CSV Laboratorium Balatif</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
+  <style>
+    /*
+     * Utilitarian · Technical Specification & System Requirements Analysis
+     * Hero arrangement: Answer-first compact headline + deck + 3-column open metric strip
+     * Section order: Core verdict & scope -> End-to-end architecture SVG -> Functional requirements table ->
+     *   Full-bleed integration constraint band -> Instrument matrix & readiness -> Access control & data model ->
+     *   Non-functional requirements, phasing SVG & open questions
+     * Fonts: Plus Jakarta Sans (display & body) + IBM Plex Mono (table headers, codes, SVG ticks)
+     * Palette/theme: Crisp white (#FFFFFF) surface, slate ink (#0F172A), deep teal functional accent (#0F6B6E / #0A4D50)
+     * Image radius: 0px
+     * Emphasis moment: Compact answer-first hero headline
+     * Signature element: Full-width SVG end-to-end traceability pipeline diagram
+     * Chart types: Horizontal process architecture SVG + phased implementation roadmap SVG
+     */
+
+    :root {
+      --paper: #FFFFFF;
+      --band-bg: #0F172A;
+      --band-ink: #F8FAFC;
+      --band-mute: #CBD5E1;
+      --band-hair: #334155;
+      --ink: #0F172A;
+      --ink2: #334155;
+      --mute: #475569;
+      --hair: #CBD5E1;
+      --accent: #0F6B6E;
+      --accent-text: #0A4D50;
+      --accent-2: #1D4ED8;
+      --accent-2-text: #1E3A8A;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      font-size: 16px;
+      -webkit-font-smoothing: antialiased;
+      background-color: var(--paper);
+      color: var(--ink);
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.65;
+      color: var(--ink);
+      background-color: var(--paper);
+    }
+
+    .page {
+      padding: 68px clamp(24px, 10.4vw, 112px) 92px;
+    }
+
+    .grid-12 {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: 24px;
+    }
+
+    .col-12 { grid-column: 1 / -1; }
+    .col-8 { grid-column: 1 / span 8; }
+    .col-7 { grid-column: 1 / span 7; }
+    .col-5 { grid-column: 1 / span 5; }
+    .col-4 { grid-column: 1 / span 4; }
+    .col-offset-5 { grid-column: 5 / -1; }
+    .col-offset-6 { grid-column: 6 / -1; }
+
+    @media (max-width: 900px) {
+      .col-8, .col-7, .col-5, .col-4, .col-offset-5, .col-offset-6 {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .sec {
+      margin-top: 68px;
+    }
+
+    .sec-tight {
+      margin-top: 44px;
+    }
+
+    .measure {
+      max-width: 68ch;
+    }
+
+    /* Typography */
+    h1 {
+      font-size: clamp(2.25rem, 3.6vw, 3.25rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      text-wrap: balance;
+      max-width: 24ch;
+    }
+
+    .deck {
+      margin-top: 20px;
+      font-size: 1.125rem;
+      line-height: 1.6;
+      color: var(--ink2);
+      max-width: 66ch;
+    }
+
+    h2 {
+      font-size: clamp(1.5rem, 2.2vw, 1.9rem);
+      font-weight: 700;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      text-wrap: balance;
+      margin-bottom: 18px;
+    }
+
+    h3 {
+      font-size: 1.125rem;
+      font-weight: 700;
+      line-height: 1.35;
+      color: var(--ink);
+      margin-bottom: 10px;
+    }
+
+    p {
+      font-size: 1rem;
+      color: var(--ink2);
+      margin-bottom: 16px;
+    }
+
+    p:last-child {
+      margin-bottom: 0;
+    }
+
+    strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .mono {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.875rem;
+    }
+
+    .code-inline {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.875em;
+      color: var(--accent-text);
+      font-weight: 500;
+    }
+
+    /* Open Metric Strip (0 cards, hairline separation only) */
+    .metric-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 28px;
+      margin-top: 36px;
+      padding-top: 24px;
+      border-top: 2px solid var(--ink);
+      border-bottom: 1px solid var(--hair);
+      padding-bottom: 24px;
+    }
+
+    @media (max-width: 760px) {
+      .metric-strip {
+        grid-template-columns: 1fr;
+        gap: 20px;
+      }
+    }
+
+    .metric-val {
+      font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+      font-weight: 800;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--accent-text);
+      white-space: nowrap;
+    }
+
+    .metric-desc {
+      margin-top: 6px;
+      font-size: 0.9375rem;
+      color: var(--ink2);
+      line-height: 1.45;
+    }
+
+    /* Open Multi-Column Strips */
+    .col-strip-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 32px;
+      padding-top: 20px;
+      border-top: 1px solid var(--hair);
+    }
+
+    .col-strip-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 36px;
+      padding-top: 20px;
+      border-top: 1px solid var(--hair);
+    }
+
+    @media (max-width: 820px) {
+      .col-strip-3, .col-strip-2 {
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+    }
+
+    /* Lists */
+    ul.clean-list, ol.clean-list {
+      list-style: none;
+      margin-top: 12px;
+    }
+
+    ul.clean-list li, ol.clean-list li {
+      position: relative;
+      padding-left: 22px;
+      margin-bottom: 12px;
+      color: var(--ink2);
+      font-size: 0.975rem;
+    }
+
+    ul.clean-list li::before {
+      content: "—";
+      position: absolute;
+      left: 0;
+      color: var(--accent-text);
+      font-weight: 700;
+    }
+
+    ol.clean-list {
+      counter-reset: item;
+    }
+
+    ol.clean-list li {
+      padding-left: 28px;
+    }
+
+    ol.clean-list li::before {
+      counter-increment: item;
+      content: counter(item) ".";
+      position: absolute;
+      left: 0;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--accent-text);
+    }
+
+    /* Open Tables (max 3, no zebra stripes, hairline only) */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin-top: 20px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.9375rem;
+    }
+
+    thead th {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink);
+      padding: 12px 14px 12px 0;
+      border-top: 2px solid var(--ink);
+      border-bottom: 1px solid var(--ink);
+      vertical-align: bottom;
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 14px 14px 14px 0;
+      border-bottom: 1px solid var(--hair);
+      vertical-align: top;
+      color: var(--ink2);
+      line-height: 1.5;
+    }
+
+    tbody td.td-code {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--accent-text);
+      white-space: nowrap;
+    }
+
+    tbody td.td-nowrap {
+      white-space: nowrap;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    /* Full-Bleed Band (max 1) */
+    .full-bleed-band {
+      margin-top: 68px;
+      margin-left: calc(clamp(24px, 10.4vw, 112px) * -1);
+      margin-right: calc(clamp(24px, 10.4vw, 112px) * -1);
+      padding: 56px clamp(24px, 10.4vw, 112px);
+      background-color: var(--band-bg);
+      color: var(--band-ink);
+    }
+
+    .full-bleed-band h2 {
+      color: var(--band-ink);
+    }
+
+    .full-bleed-band h3 {
+      color: var(--band-ink);
+    }
+
+    .full-bleed-band p {
+      color: var(--band-mute);
+    }
+
+    .full-bleed-band strong {
+      color: var(--band-ink);
+    }
+
+    .full-bleed-band .band-rule {
+      border-top: 1px solid var(--band-hair);
+      padding-top: 24px;
+      margin-top: 28px;
+    }
+
+    .full-bleed-band .code-inline {
+      color: #5EEAD4;
+    }
+
+    /* Figures & SVGs */
+    figure {
+      margin: 28px 0 8px;
+      width: 100%;
+    }
+
+    .fig-title {
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 14px;
+      line-height: 1.35;
+    }
+
+    figcaption {
+      margin-top: 10px;
+      font-size: 0.8125rem;
+      color: var(--mute);
+      line-height: 1.5;
+    }
+
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* Pull Quote / Callout */
+    blockquote.pull-quote {
+      margin-top: 56px;
+      padding: 24px 0 24px 28px;
+      border-left: 4px solid var(--accent);
+      font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--ink);
+      max-width: 58ch;
+    }
+
+    blockquote.pull-quote footer {
+      margin-top: 10px;
+      font-size: 0.875rem;
+      font-weight: 400;
+      color: var(--mute);
+    }
+
+    /* Hairline Section Divider */
+    .rule-top {
+      padding-top: 28px;
+      border-top: 1px solid var(--hair);
+    }
+
+    .status-tag {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent-text);
+      white-space: nowrap;
+    }
+
+    .status-warn {
+      color: #9A3412;
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <!-- Answer-First Hero -->
+    <header class="grid-12">
+      <div class="col-12">
+        <h1>Sistem Andon Mini-LIMS untuk Menutup Celah Pelacakan Audit BPOM di Laboratorium Balatif</h1>
+        <p class="deck">
+          Berdasarkan hasil observasi laboratorium Balatif Malang pada 4 Desember 2026, sistem dirancang sebagai penghubung digital antara pengambilan sampel QC di hulu dan hasil pengujian instrumen di hilir tanpa memodifikasi perangkat lunak paten milik vendor alat. Fokus utamanya adalah pelacakan dokumen instan (<em>end-to-end traceability</em>) untuk pemenuhan standar Computer System Validation (CSV).
+        </p>
+
+        <div class="metric-strip">
+          <div>
+            <div class="metric-val">5 Instrumen Lab</div>
+            <div class="metric-desc">HPLC (4 unit aktif, bertambah menjadi 5 unit), Spektrofotometer, Polarimeter, Titrasi, dan FTIR.</div>
+          </div>
+          <div>
+            <div class="metric-val">3 Level Akses</div>
+            <div class="metric-desc">Operator (QC &amp; Analis Lab), Supervisor, dan Plant Manager dengan login personal untuk audit trail.</div>
+          </div>
+          <div>
+            <div class="metric-val">1-Klik Audit</div>
+            <div class="metric-desc">Pencarian tunggal berdasarkan nama obat, batch, dan tanggal untuk menggantikan pencarian logbook serta ordner fisik.</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Section 1: Problem Statement & Business Context (Asymmetric Split) -->
+    <section class="sec grid-12 rule-top">
+      <div class="col-5">
+        <h2>Pelacakan manual di hulu menciptakan celah pembuktian saat inspeksi BPOM</h2>
+      </div>
+      <div class="col-offset-6">
+        <p class="measure">
+          Saat ini operasional laboratorium QC Balatif mengalami keterputusan data (<em>data gap</em>) antara tahap pengambilan sampel dan tahap analisis instrumen. Pengambilan sampel dari lini produksi (seperti Paracetamol dan Ibuprofen) dilakukan secara rutin, tetapi pencatatannya masih menggunakan <strong>logbook kertas manual</strong> oleh Operator QC. Sementara itu, pengujian di laboratorium bersifat <strong>insidentil</strong>—mengikuti antrean (<em>buffer</em>) dan prioritas jadwal—sehingga sampel yang diambil pada Shift 1 bisa jadi baru diuji pada Shift 2 atau hari berikutnya.
+        </p>
+        <p class="measure">
+          Di sisi hilir, hasil pengujian dan grafik kromatogram hanya tersimpan di komputer lokal instrumen lab yang tidak boleh diakses oleh personel luar lab, lalu dicetak ke kertas dan diarsipkan di ordner. Ketika auditor BPOM melakukan <em>random sampling</em> di ruang rapat manajerial untuk memeriksa bukti uji suatu batch obat, tim harus menelusuri dua arsip terpisah secara manual dan tidak dapat membuktikan durasi tunggu sampel di antrean secara digital.
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 2: Signature Visual — End-to-End Architecture Diagram (Inline SVG) -->
+    <section class="sec grid-12">
+      <div class="col-12">
+        <h2>Arsitektur jembatan Andon menghubungkan input QC dan output instrumen lewat kunci Sample Name</h2>
+        <p class="measure">
+          Karena Operator QC dilarang masuk ke ruang laboratorium, antarmuka input Andon ditempatkan di luar lab. Data pengambilan sampel yang diinput oleh QC disinkronkan secara otomatis dengan file laporan (PDF/grafik) yang ditarik dari direktori baku komputer instrumen menggunakan satu kunci relasi bersama, yaitu <span class="code-inline">Sample Name</span>.
+        </p>
+
+        <figure>
+          <div class="fig-title">Alur data terpadu menggabungkan pencatatan QC di luar lab dan ekstraksi output instrumen tanpa mengubah software paten</div>
+          <svg viewBox="0 0 720 390" width="100%" role="img" aria-label="Diagram arsitektur integrasi hulu ke hilir sistem Andon Mini-LIMS Balatif">
+            <defs>
+              <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F6B6E"/>
+              </marker>
+              <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+              </marker>
+            </defs>
+
+            <!-- Zone backgrounds (subtle hairlines, no heavy cards) -->
+            <line x1="20" y1="36" x2="215" y2="36" stroke="#0F6B6E" stroke-width="2.5"/>
+            <text x="20" y="26" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#0A4D50">HULU · LUAR LAB</text>
+
+            <line x1="245" y1="36" x2="475" y2="36" stroke="#475569" stroke-width="2.5"/>
+            <text x="245" y="26" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#334155">HILIR · RUANG LAB (TERISOLASI)</text>
+
+            <line x1="505" y1="36" x2="700" y2="36" stroke="#1D4ED8" stroke-width="2.5"/>
+            <text x="505" y="26" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#1E3A8A">MANAJERIAL &amp; AUDIT</text>
+
+            <!-- Node 1: Operator QC -->
+            <rect x="20" y="64" width="195" height="106" fill="#FFFFFF" stroke="#0F6B6E" stroke-width="2"/>
+            <text x="34" y="90" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="700" fill="#0F172A">1. Operator QC</text>
+            <text x="34" y="112" font-family="Plus Jakarta Sans, sans-serif" font-size="13" fill="#334155">Input terminal Andon:</text>
+            <text x="34" y="132" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#0A4D50">Sample Name, Obat,</text>
+            <text x="34" y="150" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#0A4D50">Batch, Shift, Waktu</text>
+
+            <!-- Arrow 1 -> 2 -->
+            <line x1="215" y1="117" x2="242" y2="117" stroke="#0F6B6E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+
+            <!-- Node 2: Antrean & Instrumen Lab -->
+            <rect x="245" y="64" width="230" height="106" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+            <text x="259" y="90" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="700" fill="#0F172A">2. Analis &amp; Instrumen</text>
+            <text x="259" y="112" font-family="Plus Jakarta Sans, sans-serif" font-size="13" fill="#334155">Login personal (non-Admin)</text>
+            <text x="259" y="132" font-family="Plus Jakarta Sans, sans-serif" font-size="13" fill="#334155">Olah raw data jadi grafik di</text>
+            <text x="259" y="150" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#334155">Software Paten (Read-Only)</text>
+
+            <!-- Arrow 2 -> 3 (down to folder) -->
+            <line x1="360" y1="170" x2="360" y2="210" stroke="#475569" stroke-width="2" marker-end="url(#arrow-slate)"/>
+
+            <!-- Node 3: Folder Output Standar -->
+            <rect x="245" y="214" width="230" height="84" fill="#F8FAFC" stroke="#475569" stroke-width="1.5" stroke-dasharray="6 4"/>
+            <text x="259" y="240" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#0F172A">3. Folder Output Baku</text>
+            <text x="259" y="260" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#334155">Eksport PDF + Grafik per</text>
+            <text x="259" y="278" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#334155">direktori tahun (mis. /2026)</text>
+
+            <!-- Node 4: Database & Sync Engine -->
+            <rect x="20" y="214" width="195" height="84" fill="#F0FDFA" stroke="#0F6B6E" stroke-width="2"/>
+            <text x="34" y="240" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#0A4D50">Server On-Premise</text>
+            <text x="34" y="260" font-family="Plus Jakarta Sans, sans-serif" font-size="13" fill="#334155">Sinkronisasi via kunci</text>
+            <text x="34" y="278" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="600" fill="#0A4D50">Sample Name + Kalibrasi</text>
+
+            <!-- Arrow 1 -> 4 -->
+            <line x1="117" y1="170" x2="117" y2="210" stroke="#0F6B6E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+            <!-- Arrow 3 -> 4 (ingestion) -->
+            <line x1="245" y1="256" x2="219" y2="256" stroke="#0F6B6E" stroke-width="2" marker-end="url(#arrow-teal)"/>
+
+            <!-- Node 5: Portal Pencarian Audit -->
+            <rect x="505" y="132" width="195" height="166" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="2"/>
+            <text x="519" y="160" font-family="Plus Jakarta Sans, sans-serif" font-size="15" font-weight="700" fill="#0F172A">4. Portal Andon</text>
+            <text x="519" y="182" font-family="Plus Jakarta Sans, sans-serif" font-size="13" fill="#334155">Tampilan seragam untuk</text>
+            <text x="519" y="200" font-family="Plus Jakarta Sans, sans-serif" font-size="13" fill="#334155">Plant Manager &amp; BPOM:</text>
+            <text x="519" y="226" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#1E3A8A">• Identitas QC &amp; Analis</text>
+            <text x="519" y="246" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#1E3A8A">• Waktu Antre &amp; Uji</text>
+            <text x="519" y="266" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#1E3A8A">• Grafik + Status Alat</text>
+
+            <!-- Arrow 4 -> 5 (routed along bottom) -->
+            <path d="M 117 298 L 117 346 L 602 346 L 602 302" fill="none" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arrow-teal)"/>
+            <text x="238" y="336" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="#1E3A8A">Data terintegrasi hulu-hilir (Single Audit View)</text>
+          </svg>
+          <figcaption>Sumber: Sintesis rekaman observasi laboratorium Balatif Malang (4 Desember 2026). Garis putus-putus menandakan batas integrasi berbasis file agar tidak melanggar lisensi HAKI software instrumen.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Section 3: Functional Requirements Table (Table 1 of 3) -->
+    <section class="sec grid-12">
+      <div class="col-12">
+        <h2>Enam modul fungsional utama menutup siklus sampel hingga verifikasi kalibrasi alat</h2>
+        <p class="measure">
+          Sistem tidak dirancang sekompleks LIMS skala penuh, melainkan memprioritaskan pencatatan data esensial yang dapat dilacak cepat layaknya pelacakan paket ekspedisi. Seluruh kebutuhan di bawah ini diturunkan langsung dari skenario operasional dan simulasi audit BPOM yang didiskusikan di lokasi.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Kode</th>
+                <th>Modul</th>
+                <th>Spesifikasi Kebutuhan Fungsional</th>
+                <th>Atribut Data Kunci</th>
+                <th>Prioritas</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="td-code">FR-01</td>
+                <td class="td-nowrap">Input Sampling QC (Hulu)</td>
+                <td>Form sederhana di terminal Andon luar lab bagi Operator QC untuk mencatat pengambilan sampel rutin dari produksi sebelum dikirim ke laboratorium.</td>
+                <td><span class="code-inline">Sample Name</span> (ID unik), Nama Operator QC, Tanggal &amp; Jam Ambil, Shift, Nama Obat, No. Batch, Volume Sampel (mis. 100 ml), Jenis Uji (Rutin/Stabilitas/Retain).</td>
+                <td><span class="status-tag">FASE 1</span></td>
+              </tr>
+              <tr>
+                <td class="td-code">FR-02</td>
+                <td class="td-nowrap">Pelacakan Antrean (Buffer)</td>
+                <td>Mencatat status perjalanan sampel dari diambil, menunggu di antrean lab (<em>buffer</em>), diproses, hingga selesai diuji guna menjawab pertanyaan regulator terkait jeda waktu antar-shift.</td>
+                <td>Timestamp Ambil, Status Antrean, Timestamp Mulai/Selesai Uji, Durasi Tunggu (<em>Waiting Time</em>), Prioritas Jadwal.</td>
+                <td><span class="status-tag">FASE 1</span></td>
+              </tr>
+              <tr>
+                <td class="td-code">FR-03</td>
+                <td class="td-nowrap">Akuisisi Output Instrumen</td>
+                <td>Menarik otomatis file laporan PDF/ekspor beserta grafik kromatogram dari folder penyimpanan baku instrumen, lalu mencocokkannya dengan data QC menggunakan kunci <span class="code-inline">Sample Name</span>.</td>
+                <td><span class="code-inline">Sample Name</span>, <span class="code-inline">Result ID</span>, ID Unit Instrumen (mis. HPLC 1–5), Nama Analis Lab, Grafik Hasil, serta parameter opsional (<span class="code-inline">Vial</span>, <span class="code-inline">Injection No.</span>, <span class="code-inline">Volume</span>, <span class="code-inline">Run Time</span>).</td>
+                <td><span class="status-tag">FASE 1</span></td>
+              </tr>
+              <tr>
+                <td class="td-code">FR-04</td>
+                <td class="td-nowrap">Validasi &amp; Sinkronisasi ID</td>
+                <td>Mencegah kesalahan pemetaan ("salah alamat/rumah") antara kode yang dibuat Lab dan yang diinput QC melalui aturan penamaan baku, notifikasi ketidakcocokan (<em>unmatched alert</em>), atau pemilihan ID terpusat.</td>
+                <td>Log Status Sinkronisasi (<span class="code-inline">Matched</span> / <span class="code-inline">Unmatched</span>), Peringatan Duplikasi/Typo <span class="code-inline">Sample Name</span>.</td>
+                <td><span class="status-tag">FASE 1</span></td>
+              </tr>
+              <tr>
+                <td class="td-code">FR-05</td>
+                <td class="td-nowrap">Pencarian Audit Instan</td>
+                <td>Fitur pencarian tunggal bagi Supervisor dan Plant Manager untuk menampilkan satu tampilan utuh (pengambil sampel hingga grafik hasil uji) dengan format seragam lintas generasi alat saat inspeksi BPOM.</td>
+                <td>Filter Pencarian: Nama Obat, No. Batch, Tanggal, Shift, Unit Instrumen. Tampilan <em>Common View</em> (audit) &amp; <em>Detail View</em> (internal).</td>
+                <td><span class="status-tag">FASE 1</span></td>
+              </tr>
+              <tr>
+                <td class="td-code">FR-06</td>
+                <td class="td-nowrap">Kualifikasi &amp; Kalibrasi Alat</td>
+                <td>Mencatat riwayat dan jadwal kalibrasi/kualifikasi setiap unit instrumen agar validitas alat dapat langsung dibuktikan jika ditemukan anomali pada hasil pengujian.</td>
+                <td>Merek/Tipe Alat (mis. <span class="code-inline">Waters e2695</span>), ID Unit, PIC Perawatan, <span class="code-inline">Last Qualification</span>, <span class="code-inline">Next Qualification</span>, Nama Engineer Pelaksana.</td>
+                <td><span class="status-tag">FASE 1</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Full-Bleed Band (Max 1): Technical Integration Constraint -->
+    <section class="full-bleed-band">
+      <div class="grid-12">
+        <div class="col-12">
+          <h2>Batasan arsitektur: dilarang memodifikasi software paten instrumen</h2>
+        </div>
+        <div class="col-7">
+          <p>
+            Perangkat lunak bawaan instrumen laboratorium (seperti sistem kontrol HPLC Waters) dilindungi hak kekayaan intelektual (HAKI), mengunci lapisan <em>front-end</em> maupun <em>back-end</em>, tidak menyediakan <em>Open API</em>, dan membebankan biaya lisensi tinggi untuk setiap pembaruan atau kustomisasi. Mengubah atau membongkar (<em>crack</em>) aplikasi instrumen dilarang secara mutlak demi legalitas dan validitas data.
+          </p>
+        </div>
+        <div class="col-5">
+          <p>
+            Oleh karena itu, pengolahan <em>raw data</em> menjadi grafik tetap dikerjakan sepenuhnya oleh software bawaan alat. Tugas sistem baru adalah <strong>membaca dan menarik output final</strong> dari lokasi folder yang ditetapkan secara disiplin oleh SOP laboratorium.
+          </p>
+        </div>
+        <div class="col-12 band-rule">
+          <div class="col-strip-3" style="border-top: none; padding-top: 0;">
+            <div>
+              <h3>Penyeragaman Tampilan Audit</h3>
+              <p>Karena usia unit HPLC beragam (baru, ~5 tahun, dan ~10 tahun), layar audit BPOM wajib hanya menampilkan atribut benang merah yang seragam di semua unit agar tidak memicu kecurigaan auditor.</p>
+            </div>
+            <div>
+              <h3>Akun Personal Pengganti Admin</h3>
+              <p>Analis lab wajib login dengan akun nama masing-masing—bukan akun generik <span class="code-inline">Administrator</span>—agar identitas penguji terekam sah di setiap file laporan dan audit trail.</p>
+            </div>
+            <div>
+              <h3>Pemisahan Arsip Format Lama</h3>
+              <p>Format laporan baru HPLC baru aktif sejak pertengahan November 2026. Data format lama disimpan sebagai database pendukung terpisah pada Fase 2 agar riwayat 1–2 tahun tetap utuh tanpa merusak skema baru.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Instrument Inventory & Integration Matrix (Table 2 of 3) -->
+    <section class="sec grid-12">
+      <div class="col-12">
+        <h2>Lima jenis instrumen laboratorium membutuhkan penyesuaian SOP ekspor sebelum terintegrasi penuh</h2>
+        <p class="measure">
+          Penerapan sistem secara parsial (hanya pada HPLC) berisiko dipertanyakan oleh regulator BPOM karena dianggap tidak konsisten. Meskipun HPLC menjadi prototipe utama dengan kesiapan data paling jelas, desain arsitektur harus mengakomodasi empat instrumen lain yang diidentifikasi di laboratorium.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Instrumen Lab</th>
+                <th>Jumlah &amp; Kondisi</th>
+                <th>Format Output Saat Ini</th>
+                <th>Tantangan &amp; Strategi Integrasi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="td-nowrap">HPLC</td>
+                <td>4 unit aktif, bertambah menjadi 5 unit (sekitar Februari). Terdiri dari 3 generasi usia (baru, ~5 thn, ~10 thn).</td>
+                <td>Laporan digital (PDF + grafik kromatogram). Format laporan baru sudah diseragamkan sejak pertengahan Nov 2026 dan mencantumkan identitas unit.</td>
+                <td>Satu kali <em>run</em> mencakup hingga ~10–11 vial dari berbagai shift; sampel standar diinjeksi hingga 6 kali per vial. Solusi: penarikan otomatis dari folder direktori tahunan baku + <em>parsing</em> <span class="code-inline">Sample Name</span> &amp; <span class="code-inline">Result ID</span>.</td>
+              </tr>
+              <tr>
+                <td class="td-nowrap">Polarimeter</td>
+                <td>Unit aktif di ruang lab (dicek pada menit ke-30 observasi).</td>
+                <td>Operator terbiasa langsung cetak fisik (<em>direct print</em>); belum ada kebiasaan ekspor file PDF atau Excel.</td>
+                <td><span class="status-tag status-warn">PERLU PENYESUAIAN SOP</span> — Perlu verifikasi fitur <em>Print to PDF</em> atau ekspor file pada software Polarimeter agar file bisa masuk folder tarik otomatis.</td>
+              </tr>
+              <tr>
+                <td class="td-nowrap">Spektrofotometer</td>
+                <td>Unit aktif di ruang lab (masuk daftar 5 instrumen CSV).</td>
+                <td>Belum didemokan detail format file outputnya pada sesi rekaman ini.</td>
+                <td>Memerlukan inspeksi lanjutan terhadap struktur direktori output, format file (PDF/CSV/Excel), dan keberadaan kolom identitas sampel.</td>
+              </tr>
+              <tr>
+                <td class="td-nowrap">Titrasi (Titrator)</td>
+                <td>Unit aktif di ruang lab.</td>
+                <td>Belum didemokan detail format file outputnya pada sesi rekaman ini.</td>
+                <td>Sama seperti instrumen paten lain (tanpa Open API); perlu pemetaan format ekspor hasil uji dan standarisasi folder penyimpanan.</td>
+              </tr>
+              <tr>
+                <td class="td-nowrap">FTIR</td>
+                <td>Unit aktif di ruang lab.</td>
+                <td>Belum didemokan detail format file outputnya pada sesi rekaman ini.</td>
+                <td>Perlu verifikasi format ekspor grafik spektrum dan metadata sampel agar bisa ditarik ke portal Andon dengan skema yang seragam.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: User Roles & Security Levels (Open 3-Column Strip) -->
+    <section class="sec grid-12">
+      <div class="col-12">
+        <h2>Tiga level hak akses memisahkan kewenangan input lapangan, analisis lab, dan tampilan audit</h2>
+        <p class="measure">
+          Struktur keamanan mengikuti hierarki berjenjang (<em>Security Level</em>) yang telah disepakati pada perancangan awal proyek CSV Balatif, dengan penekanan pada akuntabilitas personel dan pemisahan fisik ruang laboratorium.
+        </p>
+
+        <div class="col-strip-3">
+          <div>
+            <h3>Level 1 · Operator</h3>
+            <p>Terbagi dua peran operasional dengan akses terbatas pada levelnya sendiri:</p>
+            <ul class="clean-list">
+              <li><strong>Operator QC (Luar Lab):</strong> Menginput data pengambilan sampel dan identitas batch melalui terminal Andon.</li>
+              <li><strong>Operator Lab (Analis):</strong> Menguji sampel di instrumen menggunakan akun personal (bukan <span class="code-inline">Administrator</span>) dan menyimpan hasil ke folder baku.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Level 2 · Supervisor</h3>
+            <p>Memiliki visibilitas terhadap data Level 1 dan Level 2 untuk pengawasan harian:</p>
+            <ul class="clean-list">
+              <li>Memantau daftar antrean (<em>buffer</em>) sampel yang belum diuji serta prioritas jadwal lab.</li>
+              <li>Memverifikasi kecocokan <span class="code-inline">Sample Name</span> antara inputan QC dan hasil instrumen, serta memantau jadwal kalibrasi alat.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Level 3 · Plant Manager</h3>
+            <p>Memiliki visibilitas penuh lintas seluruh level (Level 1–3) untuk kontrol mutu dan inspeksi eksternal:</p>
+            <ul class="clean-list">
+              <li>Menggunakan fitur pencarian cepat saat menghadapi audit BPOM di ruang rapat tanpa perlu masuk ke lab.</li>
+              <li>Melihat jejak lengkap satu tampilan (<em>Single Audit View</em>) serta riwayat kualifikasi instrumen.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 6: Non-Functional Requirements & Open Items (Table 3 of 3) -->
+    <section class="sec grid-12">
+      <div class="col-12">
+        <h2>Kebutuhan non-fungsional dan daftar verifikasi teknis sebelum pengembangan dimulai</h2>
+        <p class="measure">
+          Selain fungsionalitas utama, keberhasilan implementasi CSV sangat bergantung pada kemudahan adopsi operator (<em>change management</em> dari kertas ke digital), kesiapan infrastruktur lokal (<em>on-premise</em>), serta klarifikasi beberapa celah teknis yang belum terjawab pada sesi observasi.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Kode</th>
+                <th>Kategori</th>
+                <th>Kebutuhan / Kendala Teknis</th>
+                <th>Status &amp; Tindak Lanjut</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="td-code">NFR-01</td>
+                <td class="td-nowrap">Usability &amp; Adopsi</td>
+                <td>Antarmuka wajib sangat sederhana (<em>user-friendly</em>) agar transisi kebiasaan operator dari logbook manual ke digital berjalan mulus tanpa menghambat ritme kerja.</td>
+                <td><span class="status-tag">WAJIB</span> — Desain UI minimalis (maksimal 2–3 kolom input inti di terminal QC).</td>
+              </tr>
+              <tr>
+                <td class="td-code">NFR-02</td>
+                <td class="td-nowrap">Integritas Data (CSV)</td>
+                <td>File hasil uji &amp; grafik instrumen bersifat <em>read-only</em> di sistem Andon; wajib mencatat audit trail (siapa, kapan, alat mana) menggunakan akun individu.</td>
+                <td><span class="status-tag">WAJIB</span> — Terapkan manajemen user personal pada PC lab &amp; sistem Andon.</td>
+              </tr>
+              <tr>
+                <td class="td-code">NFR-03</td>
+                <td class="td-nowrap">Infrastruktur Server</td>
+                <td>Sistem direncanakan berjalan secara <em>on-premise</em> (lokal pabrik). Belum diketahui apakah Balatif sudah memiliki server PC yang memadai.</td>
+                <td><span class="status-tag status-warn">PERLU KONFIRMASI</span> — Cek ketersediaan server lokal; siapkan rekomendasi spesifikasi hardware jika belum ada.</td>
+              </tr>
+              <tr>
+                <td class="td-code">NFR-04</td>
+                <td class="td-nowrap">Akses Jaringan PC Lab</td>
+                <td>Perlu dipastikan apakah PC instrumen lab dikunci (<em>locked environment</em>) atau diizinkan berbagi folder (<em>shared directory</em>) ke server on-premise untuk penarikan file otomatis.</td>
+                <td><span class="status-tag status-warn">PERLU KONFIRMASI</span> — Audit kebijakan IT/keamanan jaringan pada PC HPLC, Polarimeter, Spektro, Titrasi, dan FTIR.</td>
+              </tr>
+              <tr>
+                <td class="td-code">NFR-05</td>
+                <td class="td-nowrap">Perangkat Akses</td>
+                <td>Area Lab dan QC menggunakan desktop/terminal Andon. Kebutuhan perangkat <strong>mobile/tablet</strong> hanya relevan saat ekspansi ke lini Produksi.</td>
+                <td><span class="status-tag">FASE LANJUTAN</span> — Desain web responsif agar siap dipakai di tablet pada tahap integrasi Produksi.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 7: Phasing Roadmap & Commercial Packaging (Inline SVG) -->
+    <section class="sec grid-12">
+      <div class="col-12">
+        <h2>Peta jalan tiga fase menyeimbangkan kebutuhan cepat laboratorium dan visi CSV menyeluruh</h2>
+        <p class="measure">
+          Dalam diskusi disepakati bahwa tim pengembang akan menyusun <strong>opsi penawaran bertingkat</strong> (mulai dari paket ekonomis hingga paket lengkap) untuk diajukan ke manajemen. Namun, mengingat regulasi BPOM menilai kesinambungan CSV dari hulu ke hilir serta riwayat data 1–2 tahun berjalan, implementasi disarankan mengikuti tiga fase yang saling menyambung tanpa memutus alur validasi.
+        </p>
+
+        <figure>
+          <div class="fig-title">Penerapan bertahap memprioritaskan operasional lab format baru sebelum migrasi arsip lama dan ekspansi lini produksi</div>
+          <svg viewBox="0 0 720 340" width="100%" role="img" aria-label="Peta jalan tiga fase implementasi sistem CSV Balatif">
+            <!-- Vertical Guide Lines -->
+            <line x1="210" y1="40" x2="210" y2="300" stroke="#CBD5E1" stroke-width="1"/>
+            <line x1="380" y1="40" x2="380" y2="300" stroke="#CBD5E1" stroke-width="1"/>
+            <line x1="550" y1="40" x2="550" y2="300" stroke="#CBD5E1" stroke-width="1"/>
+            <line x1="700" y1="40" x2="700" y2="300" stroke="#CBD5E1" stroke-width="1"/>
+
+            <!-- Column Headers -->
+            <text x="210" y="26" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#0F172A">FASE 1 · FONDASI</text>
+            <text x="380" y="26" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#0F172A">FASE 2 · HISTORIS</text>
+            <text x="550" y="26" font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600" fill="#0F172A">FASE 3 · END-TO-END</text>
+
+            <!-- Row 1: Lab Format Baru -->
+            <text x="16" y="84" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Andon QC &amp; HPLC</text>
+            <text x="16" y="103" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" fill="#475569">Format baru (4–5 unit)</text>
+            <rect x="210" y="64" width="170" height="44" fill="#0F6B6E"/>
+            <text x="222" y="91" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">Prioritas Utama</text>
+
+            <!-- Row 2: 4 Instrumen Lain + Kalibrasi -->
+            <text x="16" y="150" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#0F172A">4 Instrumen &amp; Kalibrasi</text>
+            <text x="16" y="169" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" fill="#475569">Spektro, Polari, Titrasi, FTIR</text>
+            <rect x="255" y="130" width="215" height="44" fill="#0A4D50"/>
+            <text x="267" y="157" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">SOP Ekspor &amp; Integrasi</text>
+
+            <!-- Row 3: Migrasi Format Lama -->
+            <text x="16" y="216" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Database Arsip Lama</text>
+            <text x="16" y="235" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" fill="#475569">Riwayat 1–2 tahun (BPOM)</text>
+            <rect x="380" y="196" width="170" height="44" fill="#1D4ED8"/>
+            <text x="392" y="223" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">Database Pendukung</text>
+
+            <!-- Row 4: Bahan Baku & Produksi -->
+            <text x="16" y="282" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="700" fill="#0F172A">Bahan Baku &amp; Produksi</text>
+            <text x="16" y="301" font-family="Plus Jakarta Sans, sans-serif" font-size="12.5" fill="#475569">Ekspansi tablet/mobile</text>
+            <rect x="520" y="262" width="180" height="44" fill="#475569"/>
+            <text x="532" y="289" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="600" fill="#FFFFFF">Integrasi CSV Penuh</text>
+          </svg>
+          <figcaption>Urutan fase disusun berdasarkan arahan manajemen Balatif agar sistem langsung melayani pencatatan berjalan sebelum mengolah arsip lama dan memperluas cakupan ke lini produksi serta bahan baku.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Closing Pull Quote -->
+    <section class="grid-12">
+      <div class="col-12">
+        <blockquote class="pull-quote">
+          “Siapa operator yang mengambil sampel sampai hasil akhir keluar harus bisa dilacak dalam satu tampilan—ibarat pengiriman paket yang terlacak penuh dari pengirim sampai ke pembeli.”
+          <footer>— Intisari arahan kebutuhan sistem pada sesi observasi laboratorium Balatif, 4 Desember 2026</footer>
+        </blockquote>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

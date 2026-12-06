@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Scale, XCircle } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 
 export const MassBalancePage: React.FC = () => {
@@ -8,6 +10,13 @@ export const MassBalancePage: React.FC = () => {
   const [products, setProducts] = useState<any[]>([]);
   const [machines, setMachines] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
+  const [totalBatches, setTotalBatches] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('recorded_at');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [tableLoading, setTableLoading] = useState(false);
   const [hmiAlarms, setHmiAlarms] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -28,28 +37,66 @@ export const MassBalancePage: React.FC = () => {
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [comment, setComment] = useState('');
 
-  const loadData = async () => {
+  const loadBatches = async (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setTableLoading(true);
     try {
-      const [pRes, mRes, bRes, aRes] = await Promise.all([
-        apiFetch<{ data: any[] }>('/api/production/products?approved_only=true'),
-        apiFetch<{ data: any[] }>('/api/machines?area=PRODUKSI'),
-        apiFetch<{ data: any[] }>('/api/production/batches'),
-        apiFetch<{ data: any[] }>('/api/production/hmi-alarms'),
-      ]);
-      setProducts(pRes.data);
-      setMachines(mRes.data);
+      const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
+      const p = new URLSearchParams();
+      p.set('has_mass_balance', 'true');
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const bRes = await apiFetch<{
+        data: any[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/production/batches?${p.toString()}`);
       setBatches(bRes.data);
-      setHmiAlarms(aRes.data);
-      if (!form.product_id && pRes.data[0]) {
-        setForm((prev) => ({ ...prev, product_id: String(pRes.data[0].mst_products_id) }));
-      }
-      if (!form.machine_id && mRes.data[0]) {
-        setForm((prev) => ({ ...prev, machine_id: String(mRes.data[0].mst_machines_id) }));
-      }
+      setTotalBatches(Number(bRes.total ?? bRes.data.length));
+      setPage(Number(bRes.page ?? nextPage));
+      setTotalPages(Number(bRes.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setTableLoading(false);
     }
+  };
+
+  const loadData = async () => {
+    setError('');
+    await Promise.all([
+      loadBatches(1),
+      apiFetch<{ data: any[] }>('/api/production/products?approved_only=true&limit=10')
+        .then((pRes) => {
+          setProducts(pRes.data);
+          if (!form.product_id && pRes.data[0]) {
+            setForm((prev) => ({ ...prev, product_id: String(pRes.data[0].mst_products_id) }));
+          }
+        })
+        .catch(() => {}),
+      apiFetch<{ data: any[] }>('/api/machines?area=PRODUKSI&limit=10')
+        .then((mRes) => {
+          setMachines(mRes.data);
+          if (!form.machine_id && mRes.data[0]) {
+            setForm((prev) => ({ ...prev, machine_id: String(mRes.data[0].mst_machines_id) }));
+          }
+        })
+        .catch(() => {}),
+      apiFetch<{ data: any[] }>('/api/production/hmi-alarms')
+        .then((aRes) => setHmiAlarms(aRes.data))
+        .catch(() => {}),
+    ]);
   };
 
   useEffect(() => {
@@ -174,15 +221,16 @@ export const MassBalancePage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Shift</label>
-                <select
+                <SearchableSelect
                   value={form.shift}
-                  onChange={(e) => setForm({ ...form, shift: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
-                >
-                  <option value="SHIFT_1">Shift 1</option>
-                  <option value="SHIFT_2">Shift 2</option>
-                  <option value="SHIFT_3">Shift 3</option>
-                </select>
+                  options={[
+                    { value: 'SHIFT_1', label: 'Shift 1' },
+                    { value: 'SHIFT_2', label: 'Shift 2' },
+                    { value: 'SHIFT_3', label: 'Shift 3' },
+                  ]}
+                  onChange={(val) => setForm({ ...form, shift: val })}
+                  triggerClassName="py-2.5 rounded-xl text-sm"
+                />
               </div>
             </div>
 
@@ -190,34 +238,63 @@ export const MassBalancePage: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Produk SOP Ter-Approve (Bobot Standar) *
               </label>
-              <select
+              <SearchableSelect
                 required
                 value={form.product_id}
-                onChange={(e) => setForm({ ...form, product_id: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
-              >
-                {products.map((p) => (
-                  <option key={p.mst_products_id} value={p.mst_products_id}>
-                    {p.product_name} ({Number(p.std_tablet_weight_mg).toFixed(2)} mg)
-                  </option>
-                ))}
-              </select>
+                searchPlaceholder="Cari nama / kode produk..."
+                options={products.map((p) => ({
+                  value: p.mst_products_id,
+                  label: `${p.product_name} (${Number(p.std_tablet_weight_mg).toFixed(2)} mg)`,
+                  sublabel: p.product_code,
+                }))}
+                onSearch={async (q) => {
+                  const res = await apiFetch<{ data: any[] }>(
+                    `/api/production/products?approved_only=true&limit=10&search=${encodeURIComponent(q)}`
+                  );
+                  setProducts((prev) => {
+                    const merged = [...prev];
+                    for (const item of res.data) {
+                      if (!merged.some((x) => x.mst_products_id === item.mst_products_id)) {
+                        merged.push(item);
+                      }
+                    }
+                    return merged;
+                  });
+                  return res.data.map((p) => ({
+                    value: p.mst_products_id,
+                    label: `${p.product_name} (${Number(p.std_tablet_weight_mg).toFixed(2)} mg)`,
+                    sublabel: p.product_code,
+                  }));
+                }}
+                onChange={(val) => setForm({ ...form, product_id: val })}
+                triggerClassName="py-2.5 rounded-xl text-sm"
+              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Mesin *</label>
-              <select
+              <SearchableSelect
                 required
                 value={form.machine_id}
-                onChange={(e) => setForm({ ...form, machine_id: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
-              >
-                {machines.map((m) => (
-                  <option key={m.mst_machines_id} value={m.mst_machines_id}>
-                    {m.machine_code} — {m.machine_name}
-                  </option>
-                ))}
-              </select>
+                searchPlaceholder="Cari kode / nama mesin..."
+                options={machines.map((m) => ({
+                  value: m.mst_machines_id,
+                  label: `${m.machine_code} — ${m.machine_name}`,
+                  sublabel: m.brand_model,
+                }))}
+                onSearch={async (q) => {
+                  const res = await apiFetch<{ data: any[] }>(
+                    `/api/machines?area=PRODUKSI&limit=10&search=${encodeURIComponent(q)}`
+                  );
+                  return res.data.map((m) => ({
+                    value: m.mst_machines_id,
+                    label: `${m.machine_code} — ${m.machine_name}`,
+                    sublabel: m.brand_model,
+                  }));
+                }}
+                onChange={(val) => setForm({ ...form, machine_id: val })}
+                triggerClassName="py-2.5 rounded-xl text-sm"
+              />
             </div>
 
             <div className="grid grid-cols-3 gap-2.5">
@@ -302,19 +379,18 @@ export const MassBalancePage: React.FC = () => {
                   <label className="block text-xs font-semibold text-amber-900 mb-1">
                     Kaitkan Bukti Alarm History HMI (Opsional)
                   </label>
-                  <select
+                  <SearchableSelect
                     value={form.linked_hmi_alarm_id}
-                    onChange={(e) => setForm({ ...form, linked_hmi_alarm_id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-amber-300 text-xs bg-white"
-                  >
-                    <option value="">-- Tidak ada / pilih log alarm HMI --</option>
-                    {hmiAlarms.map((a) => (
-                      <option key={a.prod_hmi_logs_id} value={a.prod_hmi_logs_id}>
-                        [{a.batch_no}] {a.machine_code} • {a.event_code || 'ALARM'}:{' '}
-                        {a.description}
-                      </option>
-                    ))}
-                  </select>
+                    emptyOption={{ value: '', label: '-- Tidak ada / pilih log alarm HMI --' }}
+                    searchPlaceholder="Cari batch, mesin, kode alarm..."
+                    options={hmiAlarms.map((a) => ({
+                      value: a.prod_hmi_logs_id,
+                      label: `[${a.batch_no}] ${a.machine_code} • ${a.event_code || 'ALARM'}`,
+                      sublabel: a.description,
+                    }))}
+                    onChange={(val) => setForm({ ...form, linked_hmi_alarm_id: val })}
+                    triggerClassName="border-amber-300 text-xs"
+                  />
                 </div>
               </div>
             )}
@@ -334,8 +410,40 @@ export const MassBalancePage: React.FC = () => {
           }`}
         >
           <div className="p-4 border-b border-slate-200 font-bold text-sm text-slate-800">
-            Daftar Mass Balance & Status Approval ({batches.filter((b) => Number(b.raw_material_kg) > 0).length})
+            Daftar Mass Balance & Status Approval ({totalBatches})
           </div>
+          <DataTableToolbar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Ketik Batch No, Produk, Mesin, Operator lalu klik Cari..."
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            sortOptions={[
+              { value: 'recorded_at', label: 'Urut: Waktu Catat' },
+              { value: 'batch_no', label: 'Urut: Batch No' },
+              { value: 'product_name', label: 'Urut: Produk' },
+              { value: 'machine_code', label: 'Urut: Mesin' },
+              { value: 'variance_tablets', label: 'Urut: Variance' },
+              { value: 'approval_status', label: 'Urut: Status Approval' },
+            ]}
+            sortDir={sortDir}
+            onSortDirChange={setSortDir}
+            onSubmit={() => loadBatches(1)}
+            onReset={() => {
+              setSearch('');
+              setSortBy('recorded_at');
+              setSortDir('DESC');
+              setPage(1);
+              loadBatches(1, '', 'recorded_at', 'DESC');
+            }}
+            loading={tableLoading}
+            shownCount={batches.length}
+            totalCount={totalBatches}
+            page={page}
+            totalPages={totalPages}
+            onPageChange={(nextPage) => loadBatches(nextPage)}
+            limit={50}
+          />
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b text-slate-600 uppercase">
@@ -347,9 +455,7 @@ export const MassBalancePage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {batches
-                .filter((b) => Number(b.raw_material_kg) > 0)
-                .map((b) => {
+              {batches.map((b) => {
                   const canApproveRow =
                     can('PROD_MASS_BALANCE', 'approve') &&
                     (user?.approval_level ?? 0) >= 1 &&

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { CheckSquare, KeyRound, Save } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 import { RoleRecord } from '../../types';
 
@@ -33,9 +35,53 @@ export const PermissionsPage: React.FC = () => {
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
   const [matrix, setMatrix] = useState<MatrixRow[]>([]);
+  const [totalMatrix, setTotalMatrix] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('hierarchy');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC');
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  const loadMatrix = async (
+    roleId = selectedRoleId,
+    nextPage = page,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
+    if (!roleId) return;
+    setError('');
+    setLoading(true);
+    try {
+      const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const res = await apiFetch<{
+        matrix: MatrixRow[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/permissions/role/${roleId}?${p.toString()}`);
+      setMatrix(res.matrix);
+      setTotalMatrix(Number(res.total ?? res.matrix.length));
+      setPage(Number(res.page ?? nextPage));
+      setTotalPages(Number(res.total_pages ?? 1));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     apiFetch<{ data: RoleRecord[] }>('/api/users/roles')
@@ -48,11 +94,8 @@ export const PermissionsPage: React.FC = () => {
 
   useEffect(() => {
     if (!selectedRoleId) return;
-    setError('');
     setMessage('');
-    apiFetch<{ matrix: MatrixRow[] }>(`/api/permissions/role/${selectedRoleId}`)
-      .then((res) => setMatrix(res.matrix))
-      .catch((err) => setError(err.message));
+    loadMatrix(selectedRoleId, 1);
   }, [selectedRoleId]);
 
   const toggleCell = (menuId: string, key: (typeof ACTIONS)[number]['key']) => {
@@ -144,17 +187,17 @@ export const PermissionsPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <select
-            value={selectedRoleId}
-            onChange={(e) => setSelectedRoleId(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold"
-          >
-            {roles.map((r) => (
-              <option key={r.mst_roles_id} value={r.mst_roles_id}>
-                {r.role_name} ({r.role_code})
-              </option>
-            ))}
-          </select>
+          <div className="w-64">
+            <SearchableSelect
+              value={selectedRoleId}
+              options={roles.map((r) => ({
+                value: r.mst_roles_id,
+                label: `${r.role_name} (${r.role_code})`,
+              }))}
+              onChange={setSelectedRoleId}
+              triggerClassName="text-sm font-semibold"
+            />
+          </div>
           {can('MASTER_PERMISSIONS', 'edit') && (
             <button
               type="button"
@@ -181,6 +224,35 @@ export const PermissionsPage: React.FC = () => {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <DataTableToolbar
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Ketik Nama Menu, Kode Menu, Route Path lalu klik Cari..."
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortOptions={[
+            { value: 'hierarchy', label: 'Urut: Hierarki & Urutan' },
+            { value: 'menu_name', label: 'Urut: Nama Menu' },
+            { value: 'menu_code', label: 'Urut: Kode Menu' },
+          ]}
+          sortDir={sortDir}
+          onSortDirChange={setSortDir}
+          onSubmit={() => loadMatrix(selectedRoleId, 1)}
+          onReset={() => {
+            setSearch('');
+            setSortBy('hierarchy');
+            setSortDir('ASC');
+            setPage(1);
+            loadMatrix(selectedRoleId, 1, '', 'hierarchy', 'ASC');
+          }}
+          loading={loading}
+          shownCount={matrix.length}
+          totalCount={totalMatrix}
+          page={page}
+          totalPages={totalPages}
+          onPageChange={(nextPage) => loadMatrix(selectedRoleId, nextPage)}
+          limit={50}
+        />
         <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">

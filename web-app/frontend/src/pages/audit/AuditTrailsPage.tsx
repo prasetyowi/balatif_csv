@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, History, Lock, Search } from 'lucide-react';
+import { Download, FileSpreadsheet, History, Lock } from 'lucide-react';
 import { apiDownload, apiFetch } from '../../lib/api';
+import { formatDateTime } from '../../lib/datetime';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 
 interface AuditRow {
@@ -21,36 +24,87 @@ interface AuditRow {
 export const AuditTrailsPage: React.FC = () => {
   const { can } = useAuth();
   const [rows, setRows] = useState<AuditRow[]>([]);
+  const [totalRows, setTotalRows] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('event_time');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [loading, setLoading] = useState(false);
   const [moduleFilter, setModuleFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [error, setError] = useState('');
 
-  const buildQuery = () => {
+  const buildQuery = (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideAction?: string,
+    overrideFrom?: string,
+    overrideTo?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
+    const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+    const act = overrideAction !== undefined ? overrideAction : actionFilter;
+    const dFrom = overrideFrom !== undefined ? overrideFrom : dateFrom;
+    const dTo = overrideTo !== undefined ? overrideTo : dateTo;
+    const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+    const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
     const p = new URLSearchParams();
-    if (search) p.set('search', search);
+    p.set('limit', '50');
+    p.set('page', String(nextPage));
+    p.set('sort_by', sBy);
+    p.set('sort_dir', sDir);
+    if (sTerm.trim()) p.set('search', sTerm.trim());
     if (moduleFilter) p.set('module_name', moduleFilter);
-    if (actionFilter) p.set('action_type', actionFilter);
-    if (dateFrom) p.set('date_from', dateFrom);
-    if (dateTo) p.set('date_to', dateTo);
+    if (act) p.set('action_type', act);
+    if (dFrom) p.set('date_from', dFrom);
+    if (dTo) p.set('date_to', dTo);
     return p.toString();
   };
 
-  const loadTrails = async () => {
+  const loadTrails = async (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideAction?: string,
+    overrideFrom?: string,
+    overrideTo?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setLoading(true);
     try {
-      const qs = buildQuery();
-      const res = await apiFetch<{ data: AuditRow[] }>(`/api/trails${qs ? `?${qs}` : ''}`);
+      const qs = buildQuery(
+        nextPage,
+        overrideSearch,
+        overrideAction,
+        overrideFrom,
+        overrideTo,
+        overrideSortBy,
+        overrideSortDir
+      );
+      const res = await apiFetch<{
+        data: AuditRow[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/trails?${qs}`);
       setRows(res.data);
+      setTotalRows(Number(res.total ?? res.data.length));
+      setPage(Number(res.page ?? nextPage));
+      setTotalPages(Number(res.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadTrails();
+    loadTrails(1);
   }, []);
 
   return (
@@ -94,20 +148,11 @@ export const AuditTrailsPage: React.FC = () => {
         )}
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Cari username, entitas, catatan..."
-          className="lg:col-span-2 px-3 py-2 rounded-lg border border-slate-300"
-        />
-        <select
+      <div className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <SearchableSelect
           value={actionFilter}
-          onChange={(e) => setActionFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-300"
-        >
-          <option value="">Semua Aksi</option>
-          {[
+          emptyOption={{ value: '', label: 'Semua Aksi' }}
+          options={[
             'LOGIN',
             'LOGOUT',
             'LOGIN_FAILED',
@@ -122,12 +167,9 @@ export const AuditTrailsPage: React.FC = () => {
             'RELEASE_BATCH',
             'HMI_SYNC',
             'EXPORT',
-          ].map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
+          ].map((a) => ({ value: a, label: a }))}
+          onChange={setActionFilter}
+        />
         <input
           type="date"
           value={dateFrom}
@@ -140,14 +182,6 @@ export const AuditTrailsPage: React.FC = () => {
           onChange={(e) => setDateTo(e.target.value)}
           className="px-3 py-2 rounded-lg border border-slate-300"
         />
-        <button
-          type="button"
-          onClick={loadTrails}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
-        >
-          <Search className="w-3.5 h-3.5" />
-          Filter Log
-        </button>
       </div>
 
       {error && (
@@ -157,6 +191,40 @@ export const AuditTrailsPage: React.FC = () => {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <DataTableToolbar
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Ketik username, modul, aksi, entitas, catatan lalu klik Cari..."
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortOptions={[
+            { value: 'event_time', label: 'Urut: Waktu (event_time)' },
+            { value: 'actor_username', label: 'Urut: Username' },
+            { value: 'module_name', label: 'Urut: Modul' },
+            { value: 'action_type', label: 'Urut: Aksi' },
+            { value: 'entity_type', label: 'Urut: Entitas' },
+          ]}
+          sortDir={sortDir}
+          onSortDirChange={setSortDir}
+          onSubmit={() => loadTrails(1)}
+          onReset={() => {
+            setSearch('');
+            setActionFilter('');
+            setDateFrom('');
+            setDateTo('');
+            setSortBy('event_time');
+            setSortDir('DESC');
+            setPage(1);
+            loadTrails(1, '', '', '', '', 'event_time', 'DESC');
+          }}
+          loading={loading}
+          shownCount={rows.length}
+          totalCount={totalRows}
+          page={page}
+          totalPages={totalPages}
+          onPageChange={(nextPage) => loadTrails(nextPage)}
+          limit={50}
+        />
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 uppercase text-slate-600">
@@ -172,7 +240,9 @@ export const AuditTrailsPage: React.FC = () => {
             {rows.map((r) => (
               <tr key={r.sys_audit_trails_id} className="hover:bg-slate-50/70 align-top">
                 <td className="py-2.5 px-3 font-mono text-slate-500">{r.sys_audit_trails_id.slice(0, 8)}</td>
-                <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">{r.event_time}</td>
+                <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                  {formatDateTime(r.event_time)}
+                </td>
                 <td className="py-2.5 px-3">
                   <div className="font-semibold text-slate-900">{r.actor_username}</div>
                   <div className="text-[11px] text-slate-500">

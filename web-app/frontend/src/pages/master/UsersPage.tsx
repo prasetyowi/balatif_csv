@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { GitMerge, Plus, Shield, UserCheck, Users } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { formatDateTime } from '../../lib/datetime';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 import { RoleRecord } from '../../types';
 
@@ -27,8 +30,21 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
   const { can } = useAuth();
   const [tab, setTab] = useState<'list' | 'approvals'>(initialTab);
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [pageUsers, setPageUsers] = useState(1);
+  const [totalPagesUsers, setTotalPagesUsers] = useState(1);
+  const [searchUsers, setSearchUsers] = useState('');
+  const [sortByUsers, setSortByUsers] = useState('created_at');
+  const [sortDirUsers, setSortDirUsers] = useState<'ASC' | 'DESC'>('ASC');
+  const [loadingUsers, setLoadingUsers] = useState(false);
+
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [approvalsData, setApprovalsData] = useState<any>(null);
+  const [pageHistory, setPageHistory] = useState(1);
+  const [searchHistory, setSearchHistory] = useState('');
+  const [sortByHistory, setSortByHistory] = useState('decided_at');
+  const [sortDirHistory, setSortDirHistory] = useState<'ASC' | 'DESC'>('DESC');
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -52,22 +68,78 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
     setTab(initialTab);
   }, [initialTab]);
 
-  const loadData = async () => {
+  const loadUsers = async (
+    nextPage = pageUsers,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setLoadingUsers(true);
     try {
-      const [uRes, rRes] = await Promise.all([
-        apiFetch<{ data: UserRow[] }>('/api/users'),
-        apiFetch<{ data: RoleRecord[] }>('/api/users/roles'),
-      ]);
+      const sTerm = overrideSearch !== undefined ? overrideSearch : searchUsers;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortByUsers;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDirUsers;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const uRes = await apiFetch<{
+        data: UserRow[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/users?${p.toString()}`);
       setUsers(uRes.data);
-      setRoles(rRes.data);
-      if (can('MASTER_USERS_APPROVAL', 'view')) {
-        const aRes = await apiFetch('/api/users/approvals/overview');
-        setApprovalsData(aRes);
-      }
+      setTotalUsers(Number(uRes.total ?? uRes.data.length));
+      setPageUsers(Number(uRes.page ?? nextPage));
+      setTotalPagesUsers(Number(uRes.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoadingUsers(false);
     }
+  };
+
+  const loadApprovalsOverview = async (
+    nextPage = pageHistory,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
+    if (!can('MASTER_USERS_APPROVAL', 'view')) return;
+    setLoadingHistory(true);
+    try {
+      const sTerm = overrideSearch !== undefined ? overrideSearch : searchHistory;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortByHistory;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDirHistory;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const aRes = await apiFetch<any>(`/api/users/approvals/overview?${p.toString()}`);
+      setApprovalsData(aRes);
+      setPageHistory(Number(aRes.history_page ?? nextPage));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const loadData = async () => {
+    setError('');
+    await Promise.all([
+      loadUsers(1),
+      apiFetch<{ data: RoleRecord[] }>('/api/users/roles')
+        .then((rRes) => setRoles(rRes.data))
+        .catch((err) => setError((err as Error).message)),
+      loadApprovalsOverview(1),
+    ]);
   };
 
   useEffect(() => {
@@ -186,7 +258,7 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
           }`}
         >
           <UserCheck className="w-4 h-4" />
-          Daftar Akun Personal ({users.length})
+          Daftar Akun Personal ({totalUsers})
         </button>
         <button
           type="button"
@@ -215,6 +287,38 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
 
       {tab === 'list' ? (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+          <DataTableToolbar
+            searchValue={searchUsers}
+            onSearchChange={setSearchUsers}
+            searchPlaceholder="Ketik Username, Nama, Email, Departemen, Jabatan lalu klik Cari..."
+            sortBy={sortByUsers}
+            onSortByChange={setSortByUsers}
+            sortOptions={[
+              { value: 'created_at', label: 'Urut: Tanggal Dibuat' },
+              { value: 'username', label: 'Urut: Username' },
+              { value: 'full_name', label: 'Urut: Nama Lengkap' },
+              { value: 'department', label: 'Urut: Departemen' },
+              { value: 'security_level', label: 'Urut: Security Level' },
+              { value: 'approval_level', label: 'Urut: Approval Level' },
+            ]}
+            sortDir={sortDirUsers}
+            onSortDirChange={setSortDirUsers}
+            onSubmit={() => loadUsers(1)}
+            onReset={() => {
+              setSearchUsers('');
+              setSortByUsers('created_at');
+              setSortDirUsers('ASC');
+              setPageUsers(1);
+              loadUsers(1, '', 'created_at', 'ASC');
+            }}
+            loading={loadingUsers}
+            shownCount={users.length}
+            totalCount={totalUsers}
+            page={pageUsers}
+            totalPages={totalPagesUsers}
+            onPageChange={(nextPage) => loadUsers(nextPage)}
+            limit={50}
+          />
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
@@ -319,10 +423,44 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-4">
-            <h3 className="text-sm font-bold text-slate-800 mb-3">
-              Riwayat Keputusan Approval Berjenjang
-            </h3>
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-200">
+              <h3 className="text-sm font-bold text-slate-800">
+                Riwayat Keputusan Approval Berjenjang
+              </h3>
+            </div>
+            <DataTableToolbar
+              searchValue={searchHistory}
+              onSearchChange={setSearchHistory}
+              searchPlaceholder="Ketik Entitas, Approver, Status, Catatan lalu klik Cari..."
+              sortBy={sortByHistory}
+              onSortByChange={setSortByHistory}
+              sortOptions={[
+                { value: 'decided_at', label: 'Urut: Waktu Keputusan' },
+                { value: 'entity_type', label: 'Urut: Entitas' },
+                { value: 'approver_name', label: 'Urut: Approver' },
+                { value: 'status', label: 'Urut: Keputusan' },
+              ]}
+              sortDir={sortDirHistory}
+              onSortDirChange={setSortDirHistory}
+              onSubmit={() => loadApprovalsOverview(1)}
+              onReset={() => {
+                setSearchHistory('');
+                setSortByHistory('decided_at');
+                setSortDirHistory('DESC');
+                setPageHistory(1);
+                loadApprovalsOverview(1, '', 'decided_at', 'DESC');
+              }}
+              loading={loadingHistory}
+              shownCount={approvalsData?.history?.length ?? 0}
+              totalCount={Number(
+                approvalsData?.history_total ?? approvalsData?.history?.length ?? 0
+              )}
+              page={pageHistory}
+              totalPages={Number(approvalsData?.history_total_pages ?? 1)}
+              onPageChange={(nextPage) => loadApprovalsOverview(nextPage)}
+              limit={50}
+            />
             {approvalsData?.history?.length ? (
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
@@ -339,7 +477,9 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                   <tbody className="divide-y">
                     {approvalsData.history.map((h: any) => (
                       <tr key={h.trx_approvals_id}>
-                        <td className="py-2 px-3 tabular-nums">{h.decided_at}</td>
+                        <td className="py-2 px-3 tabular-nums whitespace-nowrap">
+                          {formatDateTime(h.decided_at)}
+                        </td>
                         <td className="py-2 px-3 font-medium">
                           {h.entity_type} #{h.entity_id}
                         </td>
@@ -365,7 +505,9 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                 </table>
               </div>
             ) : (
-              <div className="text-xs text-slate-500">Belum ada riwayat approval tercatat.</div>
+              <div className="p-6 text-center text-xs text-slate-500">
+                Belum ada riwayat approval yang cocok.
+              </div>
             )}
           </div>
         </div>
@@ -430,33 +572,31 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
-                <select
+                <SearchableSelect
                   value={form.role_id}
-                  onChange={(e) => setForm({ ...form, role_id: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                >
-                  {roles.map((r) => (
-                    <option key={r.mst_roles_id} value={r.mst_roles_id}>
-                      {r.role_name}
-                    </option>
-                  ))}
-                </select>
+                  options={roles.map((r) => ({
+                    value: r.mst_roles_id,
+                    label: r.role_name,
+                    sublabel: r.role_code,
+                  }))}
+                  onChange={(val) => setForm({ ...form, role_id: val })}
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Departemen
                 </label>
-                <select
+                <SearchableSelect
                   value={form.department}
-                  onChange={(e) => setForm({ ...form, department: e.target.value as any })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                >
-                  <option value="QC">QC</option>
-                  <option value="LAB">LAB</option>
-                  <option value="PRODUKSI">PRODUKSI</option>
-                  <option value="QA">QA</option>
-                  <option value="IT">IT</option>
-                </select>
+                  options={[
+                    { value: 'QC', label: 'QC' },
+                    { value: 'LAB', label: 'LAB' },
+                    { value: 'PRODUKSI', label: 'PRODUKSI' },
+                    { value: 'QA', label: 'QA' },
+                    { value: 'IT', label: 'IT' },
+                  ]}
+                  onChange={(val) => setForm({ ...form, department: val as any })}
+                />
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Jabatan</label>
@@ -471,52 +611,63 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Security Level
                 </label>
-                <select
-                  value={form.security_level}
-                  onChange={(e) =>
-                    setForm({ ...form, security_level: Number(e.target.value) as 1 | 2 | 3 })
+                <SearchableSelect
+                  value={String(form.security_level)}
+                  options={[
+                    { value: '1', label: 'Level 1 — Operator' },
+                    { value: '2', label: 'Level 2 — Supervisor' },
+                    { value: '3', label: 'Level 3 — Plant Manager / IT' },
+                  ]}
+                  onChange={(val) =>
+                    setForm({ ...form, security_level: Number(val) as 1 | 2 | 3 })
                   }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                >
-                  <option value={1}>Level 1 — Operator</option>
-                  <option value={2}>Level 2 — Supervisor</option>
-                  <option value={3}>Level 3 — Plant Manager / IT</option>
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Approval Level
                 </label>
-                <select
-                  value={form.approval_level}
-                  onChange={(e) =>
-                    setForm({ ...form, approval_level: Number(e.target.value) as 0 | 1 | 2 })
+                <SearchableSelect
+                  value={String(form.approval_level)}
+                  options={[
+                    { value: '0', label: '0 — Non-Approver' },
+                    { value: '1', label: '1 — Reviewer / Supervisor' },
+                    { value: '2', label: '2 — Final Approver / Manager' },
+                  ]}
+                  onChange={(val) =>
+                    setForm({ ...form, approval_level: Number(val) as 0 | 1 | 2 })
                   }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                >
-                  <option value={0}>0 — Non-Approver</option>
-                  <option value={1}>1 — Reviewer / Supervisor</option>
-                  <option value={2}>2 — Final Approver / Manager</option>
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Atasan Langsung
                 </label>
-                <select
+                <SearchableSelect
                   value={form.supervisor_id}
-                  onChange={(e) => setForm({ ...form, supervisor_id: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                >
-                  <option value="">(Tidak Ada)</option>
-                  {users
+                  emptyOption={{ value: '', label: '(Tidak Ada)' }}
+                  searchPlaceholder="Cari nama / username atasan..."
+                  options={users
                     .filter((u) => !editing || u.mst_users_id !== editing.mst_users_id)
-                    .map((u) => (
-                      <option key={u.mst_users_id} value={u.mst_users_id}>
-                        {u.full_name} (@{u.username})
-                      </option>
-                    ))}
-                </select>
+                    .map((u) => ({
+                      value: u.mst_users_id,
+                      label: `${u.full_name} (@${u.username})`,
+                      sublabel: `${u.department} — ${u.job_title}`,
+                    }))}
+                  onSearch={async (q) => {
+                    const res = await apiFetch<{ data: UserRow[] }>(
+                      `/api/users?limit=10&search=${encodeURIComponent(q)}`
+                    );
+                    return res.data
+                      .filter((u) => !editing || u.mst_users_id !== editing.mst_users_id)
+                      .map((u) => ({
+                        value: u.mst_users_id,
+                        label: `${u.full_name} (@${u.username})`,
+                        sublabel: `${u.department} — ${u.job_title}`,
+                      }));
+                  }}
+                  onChange={(val) => setForm({ ...form, supervisor_id: val })}
+                />
               </div>
               <div className="flex items-center gap-2 pt-5">
                 <input

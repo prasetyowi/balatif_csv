@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
-import { DbClient, getDb } from '../../config/database';
+import { DbClient, getDb, parseDataTableQuery, queryPaged } from '../../config/database';
 import { env } from '../../config/env';
 import { formatWibTimestamp } from '../../utils/time';
 
@@ -93,10 +93,7 @@ export interface AuditQueryFilter {
   limit?: number;
 }
 
-export async function queryAuditTrails(
-  filter: AuditQueryFilter
-): Promise<AuditTrailRecord[]> {
-  const db = await getDb();
+function buildAuditFilterSql(filter: AuditQueryFilter): { whereSql: string; params: Record<string, unknown> } {
   const where: string[] = ['1=1'];
   const params: Record<string, unknown> = {};
 
@@ -126,13 +123,51 @@ export async function queryAuditTrails(
   }
   if (filter.search) {
     where.push(
-      '(LOWER(actor_username) LIKE LOWER(@search) OR LOWER(entity_type) LIKE LOWER(@search) OR LOWER(COALESCE(entity_id, \'\')) LIKE LOWER(@search) OR LOWER(COALESCE(notes, \'\')) LIKE LOWER(@search))'
+      `(LOWER(actor_username) LIKE LOWER(@search)
+        OR LOWER(module_name) LIKE LOWER(@search)
+        OR LOWER(action_type) LIKE LOWER(@search)
+        OR LOWER(entity_type) LIKE LOWER(@search)
+        OR LOWER(COALESCE(entity_id, '')) LIKE LOWER(@search)
+        OR LOWER(COALESCE(notes, '')) LIKE LOWER(@search))`
     );
     params.search = `%${filter.search}%`;
   }
 
-  const limit = Math.min(Math.max(Number(filter.limit || 200), 1), 2000);
-  const whereSql = where.join(' AND ');
+  return { whereSql: where.join(' AND '), params };
+}
+
+export async function queryAuditTrailsPaged(
+  filter: AuditQueryFilter & { page?: number; sort_by?: string; sort_dir?: string }
+) {
+  const db = await getDb();
+  const { whereSql, params } = buildAuditFilterSql(filter);
+  const dt = parseDataTableQuery(filter as Record<string, unknown>, 'event_time', 'DESC', 50, 200);
+  const sortMap: Record<string, string> = {
+    event_time: `event_time ${dt.sortDir}, sys_audit_trails_id DESC`,
+    actor_username: `actor_username ${dt.sortDir}, event_time DESC`,
+    module_name: `module_name ${dt.sortDir}, event_time DESC`,
+    action_type: `action_type ${dt.sortDir}, event_time DESC`,
+    entity_type: `entity_type ${dt.sortDir}, event_time DESC`,
+  };
+  const orderBySql = sortMap[dt.sortBy] || sortMap.event_time;
+
+  return queryPaged<AuditTrailRecord>(db, {
+    selectSql: `sys_audit_trails_id, event_time, actor_user_id, actor_username, actor_role, ip_address,
+                module_name, action_type, entity_type, entity_id, old_values_json, new_values_json, notes`,
+    fromWhereSql: `FROM sys_audit_trails WHERE ${whereSql}`,
+    orderBySql,
+    params,
+    page: dt.page,
+    limit: dt.limit,
+  });
+}
+
+export async function queryAuditTrails(
+  filter: AuditQueryFilter
+): Promise<AuditTrailRecord[]> {
+  const db = await getDb();
+  const { whereSql, params } = buildAuditFilterSql(filter);
+  const limit = Math.min(Math.max(Number(filter.limit || 50), 1), 2000);
 
   if (env.dbDriver === 'mssql') {
     return db.query<AuditTrailRecord>(

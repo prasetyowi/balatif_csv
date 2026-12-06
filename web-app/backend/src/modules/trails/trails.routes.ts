@@ -5,6 +5,7 @@ import {
   generateAuditExcelBuffer,
   generateAuditPdfBuffer,
   queryAuditTrails,
+  queryAuditTrailsPaged,
   recordAudit,
 } from './auditService';
 
@@ -19,7 +20,7 @@ router.get(
   requireMenuPermission('SYS_AUDIT_TRAILS', 'view'),
   async (req: Request, res: Response) => {
     try {
-      const rows = await queryAuditTrails({
+      const paged = await queryAuditTrailsPaged({
         date_from: req.query.date_from as string | undefined,
         date_to: req.query.date_to as string | undefined,
         actor_username: req.query.actor_username as string | undefined,
@@ -27,9 +28,19 @@ router.get(
         action_type: req.query.action_type as string | undefined,
         entity_type: req.query.entity_type as string | undefined,
         search: req.query.search as string | undefined,
-        limit: req.query.limit ? Number(req.query.limit) : 200,
+        page: req.query.page ? Number(req.query.page) : 1,
+        sort_by: req.query.sort_by as string | undefined,
+        sort_dir: req.query.sort_dir as string | undefined,
+        limit: req.query.limit ? Number(req.query.limit) : 50,
       });
-      res.json({ data: rows, count: rows.length });
+      res.json({
+        data: paged.rows,
+        count: paged.rows.length,
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }

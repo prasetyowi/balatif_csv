@@ -1,32 +1,62 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Wrench } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { formatDateTime } from '../../lib/datetime';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
 
 export const HmiCrossCheckPage: React.FC = () => {
-  const [batchFilter, setBatchFilter] = useState('');
+  const [search, setSearch] = useState('');
   const [logTypeFilter, setLogTypeFilter] = useState('');
   const [logs, setLogs] = useState<any[]>([]);
+  const [totalLogs, setTotalLogs] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [sortBy, setSortBy] = useState('event_time');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [loading, setLoading] = useState(false);
   const [summaries, setSummaries] = useState<any[]>([]);
   const [error, setError] = useState('');
 
-  const loadData = async () => {
+  const loadData = async (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setLoading(true);
     try {
+      const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
       const p = new URLSearchParams();
-      if (batchFilter) p.set('batch_no', batchFilter);
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
       if (logTypeFilter) p.set('log_type', logTypeFilter);
-      const res = await apiFetch<{ logs: any[]; summaries: any[] }>(
-        `/api/production/hmi-crosscheck?${p.toString()}`
-      );
+      const res = await apiFetch<{
+        logs: any[];
+        summaries: any[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/production/hmi-crosscheck?${p.toString()}`);
       setLogs(res.logs);
+      setTotalLogs(Number(res.total ?? res.logs.length));
+      setPage(Number(res.page ?? nextPage));
+      setTotalPages(Number(res.total_pages ?? 1));
       setSummaries(res.summaries);
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    loadData(1);
   }, [logTypeFilter]);
 
   return (
@@ -41,21 +71,6 @@ export const HmiCrossCheckPage: React.FC = () => {
             Verifikasi silang COUNTER (HMI vs hitungan manual), ALARM_HISTORY (korelasi limbah
             reject), dan AUDIT_CONTROL (bongkar-pasang punch & die / line clearance).
           </p>
-        </div>
-        <div className="flex gap-2">
-          <input
-            value={batchFilter}
-            onChange={(e) => setBatchFilter(e.target.value)}
-            placeholder="Filter No. Batch..."
-            className="px-3 py-2 rounded-lg border border-slate-300 text-xs"
-          />
-          <button
-            type="button"
-            onClick={loadData}
-            className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold"
-          >
-            Terapkan
-          </button>
         </div>
       </div>
 
@@ -114,6 +129,37 @@ export const HmiCrossCheckPage: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <DataTableToolbar
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Ketik No. Batch, Mesin, Kode Event, Deskripsi lalu klik Cari..."
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortOptions={[
+            { value: 'event_time', label: 'Urut: Waktu Kejadian' },
+            { value: 'batch_no', label: 'Urut: Batch No' },
+            { value: 'machine_code', label: 'Urut: Mesin' },
+            { value: 'log_type', label: 'Urut: Jenis Bukti' },
+            { value: 'counter_value', label: 'Urut: Counter Value' },
+          ]}
+          sortDir={sortDir}
+          onSortDirChange={setSortDir}
+          onSubmit={() => loadData(1)}
+          onReset={() => {
+            setSearch('');
+            setSortBy('event_time');
+            setSortDir('DESC');
+            setPage(1);
+            loadData(1, '', 'event_time', 'DESC');
+          }}
+          loading={loading}
+          shownCount={logs.length}
+          totalCount={totalLogs}
+          page={page}
+          totalPages={totalPages}
+          onPageChange={(nextPage) => loadData(nextPage)}
+          limit={50}
+        />
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-50 border-b text-slate-600 uppercase">
@@ -127,7 +173,9 @@ export const HmiCrossCheckPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {logs.map((l) => (
               <tr key={l.prod_hmi_logs_id}>
-                <td className="py-2.5 px-4 tabular-nums">{l.event_time}</td>
+                <td className="py-2.5 px-4 tabular-nums whitespace-nowrap">
+                  {formatDateTime(l.event_time)}
+                </td>
                 <td className="py-2.5 px-4">
                   <div className="font-bold">{l.machine_code}</div>
                   <div className="text-slate-500">Batch {l.batch_no}</div>

@@ -12,10 +12,6 @@ export const DashboardPage: React.FC = () => {
       <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 rounded-2xl p-6 text-white shadow-lg">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-xs font-medium text-blue-200 mb-2">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              ALCOA+ • 21 CFR Part 11 / BPOM CPOB CSV Ready
-            </div>
             <h1 className="text-2xl font-bold tracking-tight">
               Selamat Datang, {user?.full_name}
             </h1>
@@ -34,8 +30,8 @@ export const DashboardPage: React.FC = () => {
                 {user?.approval_level === 0
                   ? 'Non-Approver'
                   : user?.approval_level === 1
-                  ? 'Level 1 (Supervisor)'
-                  : 'Level 2 (Final Manager)'}
+                    ? 'Level 1 (Supervisor)'
+                    : 'Level 2 (Final Manager)'}
               </div>
             </div>
           </div>

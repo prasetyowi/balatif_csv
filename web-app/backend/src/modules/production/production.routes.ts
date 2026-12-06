@@ -1,6 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { getDb, withTransaction } from '../../config/database';
+import {
+  getDb,
+  parseDataTableQuery,
+  queryPaged,
+  withTransaction,
+} from '../../config/database';
 import { requireAgentApiKey, requireAuth } from '../../middleware/auth';
 import { requireApprovalLevel, requireMenuPermission } from '../../middleware/rbac';
 import { ApprovalError, ApprovalService } from '../approvals/approvalService';
@@ -74,26 +79,59 @@ const hmiSyncPayloadSchema = z.object({
 router.get('/products', requireAuth, async (req: Request, res: Response) => {
   try {
     const db = await getDb();
-    const where = req.query.approved_only === 'true' ? `WHERE p.approval_status = 'APPROVED'` : '';
-    const rows = await db.query(
-      `SELECT p.*,
-              sub.full_name AS submitted_by_name,
-              rev.full_name AS reviewed_by_name,
-              app.full_name AS approved_by_name,
-              ta.trx_approvals_id AS pending_approval_id,
-              ta.required_approval_level AS pending_approval_level
-       FROM mst_products p
-       LEFT JOIN mst_users sub ON sub.mst_users_id = p.submitted_by_id
-       LEFT JOIN mst_users rev ON rev.mst_users_id = p.reviewed_by_id
-       LEFT JOIN mst_users app ON app.mst_users_id = p.approved_by_id
-       LEFT JOIN trx_approvals ta
-         ON ta.entity_type = 'MST_PRODUCT'
-        AND ta.entity_id = p.mst_products_id
-        AND ta.status = 'PENDING'
-       ${where}
-       ORDER BY p.product_code ASC`
-    );
-    res.json({ data: rows });
+    const dt = parseDataTableQuery(req.query, 'product_code', 'ASC', 50, 200);
+    const where: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (req.query.approved_only === 'true') {
+      where.push("p.approval_status = 'APPROVED'");
+    }
+    if (dt.search) {
+      where.push(
+        `(LOWER(p.product_code) LIKE LOWER(@q)
+          OR LOWER(p.product_name) LIKE LOWER(@q)
+          OR LOWER(p.dosage_form) LIKE LOWER(@q)
+          OR LOWER(COALESCE(p.sop_reference, '')) LIKE LOWER(@q))`
+      );
+      params.q = `%${dt.search}%`;
+    }
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const sortMap: Record<string, string> = {
+      product_code: `p.product_code ${dt.sortDir}`,
+      product_name: `p.product_name ${dt.sortDir}`,
+      dosage_form: `p.dosage_form ${dt.sortDir}`,
+      std_tablet_weight_mg: `p.std_tablet_weight_mg ${dt.sortDir}`,
+      approval_status: `p.approval_status ${dt.sortDir}`,
+    };
+    const orderBySql = sortMap[dt.sortBy] || sortMap.product_code;
+
+    const paged = await queryPaged<any>(db, {
+      selectSql: `p.*,
+                  sub.full_name AS submitted_by_name,
+                  rev.full_name AS reviewed_by_name,
+                  app.full_name AS approved_by_name,
+                  ta.trx_approvals_id AS pending_approval_id,
+                  ta.required_approval_level AS pending_approval_level`,
+      fromWhereSql: `FROM mst_products p
+                     LEFT JOIN mst_users sub ON sub.mst_users_id = p.submitted_by_id
+                     LEFT JOIN mst_users rev ON rev.mst_users_id = p.reviewed_by_id
+                     LEFT JOIN mst_users app ON app.mst_users_id = p.approved_by_id
+                     LEFT JOIN trx_approvals ta
+                       ON ta.entity_type = 'MST_PRODUCT'
+                      AND ta.entity_id = p.mst_products_id
+                      AND ta.status = 'PENDING'
+                     ${whereSql}`,
+      orderBySql,
+      params,
+      page: dt.page,
+      limit: dt.limit,
+    });
+    res.json({
+      data: paged.rows,
+      total: paged.total,
+      page: paged.page,
+      limit: paged.limit,
+      total_pages: paged.total_pages,
+    });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
@@ -285,6 +323,7 @@ router.put(
 router.get('/batches', requireAuth, async (req: Request, res: Response) => {
   try {
     const db = await getDb();
+    const dt = parseDataTableQuery(req.query, 'recorded_at', 'DESC', 50, 200);
     const where: string[] = ['b.security_level <= @maxSec'];
     const params: Record<string, unknown> = { maxSec: req.user!.security_level };
 
@@ -300,33 +339,65 @@ router.get('/batches', requireAuth, async (req: Request, res: Response) => {
       where.push('b.approval_status = @as');
       params.as = req.query.approval_status;
     }
+    if (req.query.has_mass_balance === 'true') {
+      where.push('b.raw_material_kg > 0');
+    }
+    if (dt.search) {
+      where.push(
+        `(LOWER(b.batch_no) LIKE LOWER(@q)
+          OR LOWER(p.product_name) LIKE LOWER(@q)
+          OR LOWER(p.product_code) LIKE LOWER(@q)
+          OR LOWER(m.machine_code) LIKE LOWER(@q)
+          OR LOWER(u.full_name) LIKE LOWER(@q))`
+      );
+      params.q = `%${dt.search}%`;
+    }
 
-    const rows = await db.query(
-      `SELECT b.*, p.product_code, p.product_name, p.std_tablet_weight_mg,
-              p.deviation_tolerance_pct, p.punch_die_spec,
-              m.machine_code, m.machine_name, m.control_mode, m.machine_category,
-              u.full_name AS operator_name, u.username AS operator_username,
-              rev.full_name AS reviewed_by_name,
-              app.full_name AS approved_by_name,
-              hmi.event_code AS linked_alarm_code, hmi.description AS linked_alarm_desc,
-              ta.trx_approvals_id AS pending_approval_id,
-              ta.required_approval_level AS pending_approval_level
-       FROM prod_batches b
-       INNER JOIN mst_products p ON p.mst_products_id = b.product_id
-       INNER JOIN mst_machines m ON m.mst_machines_id = b.machine_id
-       INNER JOIN mst_users u ON u.mst_users_id = b.operator_id
-       LEFT JOIN mst_users rev ON rev.mst_users_id = b.reviewed_by_id
-       LEFT JOIN mst_users app ON app.mst_users_id = b.approved_by_id
-       LEFT JOIN prod_hmi_logs hmi ON hmi.prod_hmi_logs_id = b.linked_hmi_alarm_id
-       LEFT JOIN trx_approvals ta
-         ON ta.entity_type = 'PROD_BATCH'
-        AND ta.entity_id = b.prod_batches_id
-        AND ta.status = 'PENDING'
-       WHERE ${where.join(' AND ')}
-       ORDER BY b.recorded_at DESC, b.prod_batches_id DESC`,
-      params
-    );
-    res.json({ data: rows });
+    const sortMap: Record<string, string> = {
+      recorded_at: `b.recorded_at ${dt.sortDir}, b.prod_batches_id DESC`,
+      batch_no: `b.batch_no ${dt.sortDir}`,
+      product_name: `p.product_name ${dt.sortDir}`,
+      machine_code: `m.machine_code ${dt.sortDir}`,
+      operator_name: `u.full_name ${dt.sortDir}`,
+      variance_tablets: `b.variance_tablets ${dt.sortDir}`,
+      approval_status: `b.approval_status ${dt.sortDir}`,
+    };
+    const orderBySql = sortMap[dt.sortBy] || sortMap.recorded_at;
+
+    const paged = await queryPaged<any>(db, {
+      selectSql: `b.*, p.product_code, p.product_name, p.std_tablet_weight_mg,
+                  p.deviation_tolerance_pct, p.punch_die_spec,
+                  m.machine_code, m.machine_name, m.control_mode, m.machine_category,
+                  u.full_name AS operator_name, u.username AS operator_username,
+                  rev.full_name AS reviewed_by_name,
+                  app.full_name AS approved_by_name,
+                  hmi.event_code AS linked_alarm_code, hmi.description AS linked_alarm_desc,
+                  ta.trx_approvals_id AS pending_approval_id,
+                  ta.required_approval_level AS pending_approval_level`,
+      fromWhereSql: `FROM prod_batches b
+                     INNER JOIN mst_products p ON p.mst_products_id = b.product_id
+                     INNER JOIN mst_machines m ON m.mst_machines_id = b.machine_id
+                     INNER JOIN mst_users u ON u.mst_users_id = b.operator_id
+                     LEFT JOIN mst_users rev ON rev.mst_users_id = b.reviewed_by_id
+                     LEFT JOIN mst_users app ON app.mst_users_id = b.approved_by_id
+                     LEFT JOIN prod_hmi_logs hmi ON hmi.prod_hmi_logs_id = b.linked_hmi_alarm_id
+                     LEFT JOIN trx_approvals ta
+                       ON ta.entity_type = 'PROD_BATCH'
+                      AND ta.entity_id = b.prod_batches_id
+                      AND ta.status = 'PENDING'
+                     WHERE ${where.join(' AND ')}`,
+      orderBySql,
+      params,
+      page: dt.page,
+      limit: dt.limit,
+    });
+    res.json({
+      data: paged.rows,
+      total: paged.total,
+      page: paged.page,
+      limit: paged.limit,
+      total_pages: paged.total_pages,
+    });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }
@@ -691,6 +762,7 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const db = await getDb();
+      const dt = parseDataTableQuery(req.query, 'event_time', 'DESC', 50, 200);
       const where: string[] = ['1=1'];
       const params: Record<string, unknown> = {};
 
@@ -706,15 +778,36 @@ router.get(
         where.push('h.log_type = @lt');
         params.lt = req.query.log_type;
       }
+      if (dt.search) {
+        where.push(
+          `(LOWER(h.batch_no) LIKE LOWER(@q)
+            OR LOWER(m.machine_code) LIKE LOWER(@q)
+            OR LOWER(COALESCE(h.event_code, '')) LIKE LOWER(@q)
+            OR LOWER(h.description) LIKE LOWER(@q))`
+        );
+        params.q = `%${dt.search}%`;
+      }
 
-      const logs = await db.query<any>(
-        `SELECT h.*, m.machine_code, m.machine_name
-         FROM prod_hmi_logs h
-         INNER JOIN mst_machines m ON m.mst_machines_id = h.machine_id
-         WHERE ${where.join(' AND ')}
-         ORDER BY h.event_time DESC, h.prod_hmi_logs_id DESC`,
-        params
-      );
+      const sortMap: Record<string, string> = {
+        event_time: `h.event_time ${dt.sortDir}, h.prod_hmi_logs_id DESC`,
+        batch_no: `h.batch_no ${dt.sortDir}, h.event_time DESC`,
+        machine_code: `m.machine_code ${dt.sortDir}, h.event_time DESC`,
+        log_type: `h.log_type ${dt.sortDir}, h.event_time DESC`,
+        counter_value: `h.counter_value ${dt.sortDir}, h.event_time DESC`,
+      };
+      const orderBySql = sortMap[dt.sortBy] || sortMap.event_time;
+
+      const paged = await queryPaged<any>(db, {
+        selectSql: `h.*, m.machine_code, m.machine_name`,
+        fromWhereSql: `FROM prod_hmi_logs h
+                       INNER JOIN mst_machines m ON m.mst_machines_id = h.machine_id
+                       WHERE ${where.join(' AND ')}`,
+        orderBySql,
+        params,
+        page: dt.page,
+        limit: dt.limit,
+      });
+      const logs = paged.rows;
 
       const batches = await db.query<any>(
         `SELECT b.batch_no, b.good_tablets, b.reject_weight_g, b.reject_tablets_calc, b.variance_tablets, b.approval_status
@@ -754,6 +847,10 @@ router.get(
       res.json({
         logs,
         summaries: Array.from(batchSummaries.values()),
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
       });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });

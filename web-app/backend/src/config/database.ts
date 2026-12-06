@@ -230,6 +230,89 @@ export async function testDatabaseConnection(): Promise<{ driver: string; ok: bo
   return { driver: env.dbDriver, ok: true };
 }
 
+export function buildLimitClauses(
+  rawLimit: unknown,
+  maxLimit = 500
+): { topClause: string; limitClause: string } {
+  if (rawLimit === undefined || rawLimit === null || rawLimit === '') {
+    return { topClause: '', limitClause: '' };
+  }
+  const n = Math.min(Math.max(Math.floor(Number(rawLimit) || 10), 1), maxLimit);
+  return env.dbDriver === 'mssql'
+    ? { topClause: `TOP (${n}) `, limitClause: '' }
+    : { topClause: '', limitClause: ` LIMIT ${n}` };
+}
+
+export interface DataTableParams {
+  page: number;
+  limit: number;
+  offset: number;
+  search: string;
+  sortBy: string;
+  sortDir: 'ASC' | 'DESC';
+}
+
+export function parseDataTableQuery(
+  query: Record<string, unknown>,
+  defaultSortBy: string,
+  defaultSortDir: 'ASC' | 'DESC' = 'DESC',
+  defaultLimit = 50,
+  maxLimit = 200
+): DataTableParams {
+  const limit =
+    query.limit !== undefined && query.limit !== ''
+      ? Math.min(Math.max(Math.floor(Number(query.limit) || defaultLimit), 1), maxLimit)
+      : defaultLimit;
+  const page =
+    query.page !== undefined && query.page !== ''
+      ? Math.max(Math.floor(Number(query.page) || 1), 1)
+      : 1;
+  const offset = (page - 1) * limit;
+  const search = typeof query.search === 'string' ? query.search.trim() : '';
+  const rawDir =
+    typeof query.sort_dir === 'string' ? query.sort_dir.trim().toUpperCase() : '';
+  const sortDir: 'ASC' | 'DESC' =
+    rawDir === 'ASC' || rawDir === 'DESC' ? rawDir : defaultSortDir;
+  const sortBy =
+    typeof query.sort_by === 'string' && query.sort_by.trim()
+      ? query.sort_by.trim()
+      : defaultSortBy;
+  return { page, limit, offset, search, sortBy, sortDir };
+}
+
+export async function queryPaged<T = Record<string, unknown>>(
+  db: DbClient,
+  opts: {
+    selectSql: string;
+    fromWhereSql: string;
+    orderBySql: string;
+    params?: SqlParams;
+    page: number;
+    limit: number;
+  }
+): Promise<{ rows: T[]; total: number; page: number; limit: number; total_pages: number }> {
+  const offset = (opts.page - 1) * opts.limit;
+  let dataSql: string;
+  if (env.dbDriver === 'mssql') {
+    if (offset === 0) {
+      dataSql = `SELECT TOP (${opts.limit}) ${opts.selectSql} ${opts.fromWhereSql} ORDER BY ${opts.orderBySql}`;
+    } else {
+      dataSql = `SELECT ${opts.selectSql} ${opts.fromWhereSql} ORDER BY ${opts.orderBySql} OFFSET ${offset} ROWS FETCH NEXT ${opts.limit} ROWS ONLY`;
+    }
+  } else {
+    dataSql = `SELECT ${opts.selectSql} ${opts.fromWhereSql} ORDER BY ${opts.orderBySql} LIMIT ${opts.limit} OFFSET ${offset}`;
+  }
+
+  const [rows, countRow] = await Promise.all([
+    db.query<T>(dataSql, opts.params),
+    db.queryOne<{ total: number }>(`SELECT COUNT(*) AS total ${opts.fromWhereSql}`, opts.params),
+  ]);
+
+  const total = Number(countRow?.total ?? rows.length);
+  const total_pages = Math.max(1, Math.ceil(total / opts.limit));
+  return { rows, total, page: opts.page, limit: opts.limit, total_pages };
+}
+
 export function closeDatabase(): void {
   if (sqliteDb) {
     sqliteDb.close();

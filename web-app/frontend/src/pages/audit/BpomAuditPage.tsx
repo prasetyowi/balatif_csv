@@ -11,6 +11,22 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, apiFetchBlobUrl } from '../../lib/api';
+import { MultiSelect } from '../../components/MultiSelect';
+import { formatDateTime } from '../../lib/datetime';
+
+const MATCH_STATUS_OPTIONS = [
+  { value: 'MATCHED', label: 'MATCHED' },
+  { value: 'UNMATCHED', label: 'UNMATCHED' },
+  { value: 'RECONCILED', label: 'RECONCILED' },
+];
+
+const RELEASE_STATUS_OPTIONS = [
+  { value: 'PENDING_SPV', label: 'PENDING_SPV' },
+  { value: 'PENDING_PM', label: 'PENDING_PM' },
+  { value: 'RELEASED', label: 'RELEASED' },
+  { value: 'REJECTED', label: 'REJECTED' },
+];
+import { SearchableSelect } from '../../components/SearchableSelect';
 
 interface BpomRecord {
   lab_results_id: string;
@@ -31,10 +47,13 @@ interface BpomRecord {
     product_name: string;
     batch_no: string;
     shift: string;
+    priority?: 'NORMAL' | 'URGENT';
     volume_ml: number | null;
     test_type: string;
     sampled_by_name: string;
     sampled_at: string | null;
+    started_at?: string | null;
+    completed_at?: string | null;
     production_batch: any | null;
   };
   buffer: {
@@ -44,6 +63,7 @@ interface BpomRecord {
     machine_code: string;
     machine_name: string;
     machine_category: string;
+    brand_model?: string;
     analyst_name: string;
     analyzed_at: string;
     calibration_status_on_test_date: string;
@@ -68,14 +88,25 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
   initialFormat = 'FORMAT_BARU',
 }) => {
   const [q, setQ] = useState('');
+  const [productName, setProductName] = useState('');
+  const [batchNo, setBatchNo] = useState('');
+  const [machineCode, setMachineCode] = useState('');
+  const [machines, setMachines] = useState<Array<{ mst_machines_id: string; machine_code: string; machine_name: string }>>([]);
   const [shift, setShift] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [matchStatuses, setMatchStatuses] = useState<string[]>([]);
+  const [releaseStatuses, setReleaseStatuses] = useState<string[]>([]);
   const [formatVersion, setFormatVersion] = useState<'FORMAT_BARU' | 'ARSIP_LAMA' | 'ALL'>(
     initialFormat
   );
   const [mode, setMode] = useState<'SERAGAM' | 'INTERNAL'>('SERAGAM');
   const [records, setRecords] = useState<BpomRecord[]>([]);
+  const [totalRecords, setTotalRecords] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [sortBy, setSortBy] = useState('analyzed_at');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -86,19 +117,70 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
     setFormatVersion(initialFormat);
   }, [initialFormat]);
 
-  const runSearch = async () => {
+  useEffect(() => {
+    apiFetch<{ data: Array<{ mst_machines_id: string; machine_code: string; machine_name: string }> }>(
+      '/api/machines?area=LAB&limit=10'
+    )
+      .then((res) => setMachines(res.data))
+      .catch(() => {});
+  }, []);
+
+  const runSearch = async (
+    nextPage = page,
+    override?: {
+      q?: string;
+      productName?: string;
+      batchNo?: string;
+      machineCode?: string;
+      shift?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      matchStatuses?: string[];
+      releaseStatuses?: string[];
+      sortBy?: string;
+      sortDir?: 'ASC' | 'DESC';
+    }
+  ) => {
     setLoading(true);
     setError('');
     try {
+      const qVal = override?.q ?? q;
+      const prodVal = override?.productName ?? productName;
+      const batchVal = override?.batchNo ?? batchNo;
+      const machVal = override?.machineCode ?? machineCode;
+      const shiftVal = override?.shift ?? shift;
+      const dFrom = override?.dateFrom ?? dateFrom;
+      const dTo = override?.dateTo ?? dateTo;
+      const mStatuses = override?.matchStatuses ?? matchStatuses;
+      const rStatuses = override?.releaseStatuses ?? releaseStatuses;
+      const sBy = override?.sortBy ?? sortBy;
+      const sDir = override?.sortDir ?? sortDir;
       const p = new URLSearchParams();
-      if (q) p.set('q', q);
-      if (shift) p.set('shift', shift);
-      if (dateFrom) p.set('date_from', dateFrom);
-      if (dateTo) p.set('date_to', dateTo);
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (qVal.trim()) p.set('q', qVal.trim());
+      if (prodVal.trim()) p.set('product_name', prodVal.trim());
+      if (batchVal.trim()) p.set('batch_no', batchVal.trim());
+      if (machVal) p.set('machine_code', machVal);
+      if (shiftVal) p.set('shift', shiftVal);
+      if (dFrom) p.set('date_from', dFrom);
+      if (dTo) p.set('date_to', dTo);
+      if (mStatuses.length > 0) p.set('match_status', mStatuses.join(','));
+      if (rStatuses.length > 0) p.set('release_status', rStatuses.join(','));
       p.set('format_version', formatVersion);
       p.set('mode', mode);
-      const res = await apiFetch<{ data: BpomRecord[] }>(`/api/audit/bpom-search?${p.toString()}`);
+      const res = await apiFetch<{
+        data: BpomRecord[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/audit/bpom-search?${p.toString()}`);
       setRecords(res.data);
+      setTotalRecords(Number(res.total ?? res.data.length));
+      setPage(Number(res.page ?? nextPage));
+      setTotalPages(Number(res.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -107,7 +189,7 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
   };
 
   useEffect(() => {
-    runSearch();
+    runSearch(1);
   }, [mode, formatVersion]);
 
   const openPdf = async (rec: BpomRecord) => {
@@ -167,56 +249,194 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs shadow-sm">
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && runSearch()}
-          placeholder="Nama Obat, No. Batch, Sample, Analis, Alat..."
-          className="lg:col-span-2 px-3 py-2 rounded-lg border border-slate-300"
-        />
-        <select
-          value={shift}
-          onChange={(e) => setShift(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-slate-300"
-        >
-          <option value="">Semua Shift</option>
-          <option value="SHIFT_1">Shift 1</option>
-          <option value="SHIFT_2">Shift 2</option>
-          <option value="SHIFT_3">Shift 3</option>
-        </select>
-        <select
-          value={formatVersion}
-          onChange={(e) => setFormatVersion(e.target.value as any)}
-          className="px-3 py-2 rounded-lg border border-slate-300 font-semibold"
-        >
-          <option value="FORMAT_BARU">Format Baru — Aktif</option>
-          <option value="ARSIP_LAMA">Arsip Format Lama</option>
-          <option value="ALL">Semua Sumber Data</option>
-        </select>
-        <div className="flex gap-1.5">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          runSearch(1);
+        }}
+        className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs shadow-sm"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className="w-1/2 px-2 py-2 rounded-lg border border-slate-300"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Kata kunci tepat (Sample, Analis, Alat...)"
+            className="px-3 py-2 rounded-lg border border-slate-300"
           />
           <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className="w-1/2 px-2 py-2 rounded-lg border border-slate-300"
+            value={productName}
+            onChange={(e) => setProductName(e.target.value)}
+            placeholder="Filter Nama Obat..."
+            className="px-3 py-2 rounded-lg border border-slate-300"
+          />
+          <input
+            value={batchNo}
+            onChange={(e) => setBatchNo(e.target.value)}
+            placeholder="Filter No. Batch..."
+            className="px-3 py-2 rounded-lg border border-slate-300 uppercase"
+          />
+          <SearchableSelect
+            value={machineCode}
+            emptyOption={{ value: '', label: 'Semua Unit Instrumen' }}
+            searchPlaceholder="Cari kode / nama alat..."
+            options={machines.map((m) => ({
+              value: m.machine_code,
+              label: `${m.machine_code} — ${m.machine_name}`,
+            }))}
+            onSearch={async (sq) => {
+              const res = await apiFetch<{
+                data: Array<{ mst_machines_id: string; machine_code: string; machine_name: string }>;
+              }>(`/api/machines?area=LAB&limit=10&search=${encodeURIComponent(sq)}`);
+              return res.data.map((m) => ({
+                value: m.machine_code,
+                label: `${m.machine_code} — ${m.machine_name}`,
+              }));
+            }}
+            onChange={setMachineCode}
+          />
+          <SearchableSelect
+            value={shift}
+            emptyOption={{ value: '', label: 'Semua Shift' }}
+            options={[
+              { value: 'SHIFT_1', label: 'Shift 1' },
+              { value: 'SHIFT_2', label: 'Shift 2' },
+              { value: 'SHIFT_3', label: 'Shift 3' },
+            ]}
+            onChange={setShift}
+          />
+          <SearchableSelect
+            value={formatVersion}
+            options={[
+              { value: 'FORMAT_BARU', label: 'Format Baru — Aktif' },
+              { value: 'ARSIP_LAMA', label: 'Arsip Format Lama' },
+              { value: 'ALL', label: 'Semua Sumber Data' },
+            ]}
+            onChange={(val) => setFormatVersion(val as any)}
+            triggerClassName="font-semibold"
+          />
+          <div className="flex gap-1.5">
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="w-1/2 px-2 py-2 rounded-lg border border-slate-300"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="w-1/2 px-2 py-2 rounded-lg border border-slate-300"
+            />
+          </div>
+          <div className="flex gap-1.5">
+            <div className="flex-1">
+              <SearchableSelect
+                value={sortBy}
+                options={[
+                  { value: 'analyzed_at', label: 'Urut: Tgl Analisis' },
+                  { value: 'sampled_at', label: 'Urut: sampled_at' },
+                  { value: 'sample_name', label: 'Urut: Sample Name' },
+                  { value: 'batch_no', label: 'Urut: Batch No' },
+                  { value: 'product_name', label: 'Urut: Nama Obat' },
+                  { value: 'machine_code', label: 'Urut: Alat' },
+                ]}
+                onChange={setSortBy}
+              />
+            </div>
+            <div className="w-24">
+              <SearchableSelect
+                value={sortDir}
+                options={[
+                  { value: 'DESC', label: 'DESC' },
+                  { value: 'ASC', label: 'ASC' },
+                ]}
+                onChange={(v) => setSortDir(v as 'ASC' | 'DESC')}
+              />
+            </div>
+          </div>
+          <MultiSelect
+            values={matchStatuses}
+            onChange={setMatchStatuses}
+            options={MATCH_STATUS_OPTIONS}
+            placeholder="Status Match (Multi)"
+          />
+          <MultiSelect
+            values={releaseStatuses}
+            onChange={setReleaseStatuses}
+            options={RELEASE_STATUS_OPTIONS}
+            placeholder="Status Rilis (Multi)"
           />
         </div>
-        <button
-          type="button"
-          onClick={runSearch}
-          disabled={loading}
-          className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
-        >
-          {loading ? 'Mencari...' : '1-Klik Cari Audit'}
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
+          <div className="text-[11px] text-slate-500">
+            Menampilkan <strong>{records.length}</strong> dari <strong>{totalRecords}</strong> data
+            (TOP 50 server-side • Hal {page} / {totalPages}). Ketik kata kunci spesifik lalu klik{' '}
+            <strong>1-Klik Cari Audit</strong>.
+          </div>
+          <div className="flex items-center gap-2">
+            {page > 1 && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => runSearch(page - 1)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold"
+              >
+                Prev
+              </button>
+            )}
+            {page < totalPages && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => runSearch(page + 1)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold"
+              >
+                Next
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setQ('');
+                setProductName('');
+                setBatchNo('');
+                setMachineCode('');
+                setShift('');
+                setDateFrom('');
+                setDateTo('');
+                setMatchStatuses([]);
+                setReleaseStatuses([]);
+                setSortBy('analyzed_at');
+                setSortDir('DESC');
+                setPage(1);
+                runSearch(1, {
+                  q: '',
+                  productName: '',
+                  batchNo: '',
+                  machineCode: '',
+                  shift: '',
+                  dateFrom: '',
+                  dateTo: '',
+                  matchStatuses: [],
+                  releaseStatuses: [],
+                  sortBy: 'analyzed_at',
+                  sortDir: 'DESC',
+                });
+              }}
+              className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
+            >
+              Reset
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
+            >
+              {loading ? 'Mencari...' : '1-Klik Cari Audit'}
+            </button>
+          </div>
+        </div>
+      </form>
 
       {error && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -290,13 +510,22 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
                 <div>
                   Waktu Sampling:{' '}
                   <span className="tabular-nums font-medium">
-                    {rec.upstream_qc.sampled_at || '-'}
+                    {formatDateTime(rec.upstream_qc.sampled_at)}
                   </span>
                 </div>
                 <div>
                   Shift / Jenis: {rec.upstream_qc.shift} • {rec.upstream_qc.test_type} (
-                  {rec.upstream_qc.volume_ml ?? '-'} mL)
+                  {rec.upstream_qc.volume_ml ?? '-'} mL) • Prioritas:{' '}
+                  <strong>{rec.upstream_qc.priority || 'NORMAL'}</strong>
                 </div>
+                {rec.upstream_qc.started_at && (
+                  <div className="tabular-nums text-[11px] text-slate-600">
+                    Mulai Uji: {formatDateTime(rec.upstream_qc.started_at)}
+                    {rec.upstream_qc.completed_at
+                      ? ` → Selesai: ${formatDateTime(rec.upstream_qc.completed_at)}`
+                      : ''}
+                  </div>
+                )}
                 {rec.upstream_qc.production_batch ? (
                   <div className="mt-2 pt-2 border-t border-slate-200 text-[11px] text-slate-700">
                     <div>
@@ -341,10 +570,11 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
                 <div>
                   Instrumen: <strong>{rec.downstream_lab.machine_code}</strong> (
                   {rec.downstream_lab.machine_name})
+                  {rec.downstream_lab.brand_model ? ` • ${rec.downstream_lab.brand_model}` : ''}
                 </div>
                 <div>
                   Analis Personal: <strong>{rec.downstream_lab.analyst_name}</strong> • Waktu:{' '}
-                  <span className="tabular-nums">{rec.downstream_lab.analyzed_at}</span>
+                  <span className="tabular-nums">{formatDateTime(rec.downstream_lab.analyzed_at)}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   Status Kalibrasi pada Tanggal Uji:
@@ -370,14 +600,20 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
                       Diperiksa Oleh (Spv):{' '}
                       <strong>{rec.approval_signoff.reviewed_by_name || 'Menunggu Review'}</strong>
                       {rec.approval_signoff.reviewed_at && (
-                        <span className="text-slate-500"> ({rec.approval_signoff.reviewed_at})</span>
+                        <span className="text-slate-500">
+                          {' '}
+                          ({formatDateTime(rec.approval_signoff.reviewed_at)})
+                        </span>
                       )}
                     </div>
                     <div>
                       Disetujui / Dirilis Oleh (PM):{' '}
                       <strong>{rec.approval_signoff.released_by_name || 'Menunggu Release'}</strong>
                       {rec.approval_signoff.released_at && (
-                        <span className="text-slate-500"> ({rec.approval_signoff.released_at})</span>
+                        <span className="text-slate-500">
+                          {' '}
+                          ({formatDateTime(rec.approval_signoff.released_at)})
+                        </span>
                       )}
                     </div>
                   </div>

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Menu as MenuIcon, Plus } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 
 interface MenuFlatRow {
@@ -18,6 +20,13 @@ interface MenuFlatRow {
 export const MenusPage: React.FC = () => {
   const { can, refreshMenus } = useAuth();
   const [flat, setFlat] = useState<MenuFlatRow[]>([]);
+  const [totalMenus, setTotalMenus] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('hierarchy');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('ASC');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -31,18 +40,43 @@ export const MenusPage: React.FC = () => {
     sort_order: 50,
   });
 
-  const loadMenus = async () => {
+  const loadMenus = async (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setLoading(true);
     try {
-      const res = await apiFetch<{ flat: MenuFlatRow[] }>('/api/menus');
+      const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const res = await apiFetch<{
+        flat: MenuFlatRow[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/menus?${p.toString()}`);
       setFlat(res.flat);
+      setTotalMenus(Number(res.total ?? res.flat.length));
+      setPage(Number(res.page ?? nextPage));
+      setTotalPages(Number(res.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadMenus();
+    loadMenus(1);
   }, []);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -123,6 +157,36 @@ export const MenusPage: React.FC = () => {
       )}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <DataTableToolbar
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Ketik Kode Menu, Nama Menu, Route Path lalu klik Cari..."
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortOptions={[
+            { value: 'hierarchy', label: 'Urut: Hierarki & Urutan' },
+            { value: 'menu_code', label: 'Urut: Kode Menu' },
+            { value: 'menu_name', label: 'Urut: Nama Menu' },
+            { value: 'sort_order', label: 'Urut: Nomor Urut' },
+          ]}
+          sortDir={sortDir}
+          onSortDirChange={setSortDir}
+          onSubmit={() => loadMenus(1)}
+          onReset={() => {
+            setSearch('');
+            setSortBy('hierarchy');
+            setSortDir('ASC');
+            setPage(1);
+            loadMenus(1, '', 'hierarchy', 'ASC');
+          }}
+          loading={loading}
+          shownCount={flat.length}
+          totalCount={totalMenus}
+          page={page}
+          totalPages={totalPages}
+          onPageChange={(nextPage) => loadMenus(nextPage)}
+          limit={50}
+        />
         <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
@@ -207,40 +271,38 @@ export const MenusPage: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Tingkat Hierarki
                 </label>
-                <select
-                  value={form.menu_level}
-                  onChange={(e) =>
+                <SearchableSelect
+                  value={String(form.menu_level)}
+                  options={[
+                    { value: '1', label: 'Level 1 — Menu Utama' },
+                    { value: '2', label: 'Level 2 — Sub Menu' },
+                    { value: '3', label: 'Level 3 — Detail Sub Menu' },
+                  ]}
+                  onChange={(val) =>
                     setForm({
                       ...form,
-                      menu_level: Number(e.target.value) as 1 | 2 | 3,
+                      menu_level: Number(val) as 1 | 2 | 3,
                       parent_id: '',
                     })
                   }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                >
-                  <option value={1}>Level 1 — Menu Utama</option>
-                  <option value={2}>Level 2 — Sub Menu</option>
-                  <option value={3}>Level 3 — Detail Sub Menu</option>
-                </select>
+                />
               </div>
               {form.menu_level > 1 && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Induk Menu (Level {form.menu_level - 1})
                   </label>
-                  <select
+                  <SearchableSelect
                     required
                     value={form.parent_id}
-                    onChange={(e) => setForm({ ...form, parent_id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                  >
-                    <option value="">-- Pilih Induk --</option>
-                    {parentCandidates.map((p) => (
-                      <option key={p.mst_menus_id} value={p.mst_menus_id}>
-                        {p.menu_name} ({p.menu_code})
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="-- Pilih Induk --"
+                    options={parentCandidates.map((p) => ({
+                      value: p.mst_menus_id,
+                      label: `${p.menu_name} (${p.menu_code})`,
+                      sublabel: p.route_path,
+                    }))}
+                    onChange={(val) => setForm({ ...form, parent_id: val })}
+                  />
                 </div>
               )}
               <div>

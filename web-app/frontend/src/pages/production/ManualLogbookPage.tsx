@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Tablet, Thermometer } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { formatDateTime } from '../../lib/datetime';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 
 export const ManualLogbookPage: React.FC = () => {
@@ -8,6 +11,13 @@ export const ManualLogbookPage: React.FC = () => {
   const [machines, setMachines] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
+  const [totalLogs, setTotalLogs] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('recorded_at');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [tableLoading, setTableLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -23,26 +33,63 @@ export const ManualLogbookPage: React.FC = () => {
     notes: '',
   });
 
-  const loadData = async () => {
+  const loadLogs = async (
+    nextPage = page,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
     setError('');
+    setTableLoading(true);
     try {
-      const [mRes, pRes, bRes] = await Promise.all([
-        apiFetch<{ data: any[] }>('/api/machines?area=PRODUKSI&control_mode=MANUAL'),
-        apiFetch<{ data: any[] }>('/api/production/products'),
-        apiFetch<{ data: any[] }>('/api/production/batches?control_mode=MANUAL'),
-      ]);
-      setMachines(mRes.data);
-      setProducts(pRes.data);
+      const sTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
+      const p = new URLSearchParams();
+      p.set('control_mode', 'MANUAL');
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (sTerm.trim()) p.set('search', sTerm.trim());
+      const bRes = await apiFetch<{
+        data: any[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/production/batches?${p.toString()}`);
       setLogs(bRes.data);
-      if (!form.machine_id && mRes.data[0]) {
-        setForm((prev) => ({ ...prev, machine_id: String(mRes.data[0].mst_machines_id) }));
-      }
-      if (!form.product_id && pRes.data[0]) {
-        setForm((prev) => ({ ...prev, product_id: String(pRes.data[0].mst_products_id) }));
-      }
+      setTotalLogs(Number(bRes.total ?? bRes.data.length));
+      setPage(Number(bRes.page ?? nextPage));
+      setTotalPages(Number(bRes.total_pages ?? 1));
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setTableLoading(false);
     }
+  };
+
+  const loadData = async () => {
+    setError('');
+    await Promise.all([
+      loadLogs(1),
+      apiFetch<{ data: any[] }>('/api/machines?area=PRODUKSI&control_mode=MANUAL&limit=10')
+        .then((mRes) => {
+          setMachines(mRes.data);
+          if (!form.machine_id && mRes.data[0]) {
+            setForm((prev) => ({ ...prev, machine_id: String(mRes.data[0].mst_machines_id) }));
+          }
+        })
+        .catch(() => {}),
+      apiFetch<{ data: any[] }>('/api/production/products?limit=10')
+        .then((pRes) => {
+          setProducts(pRes.data);
+          if (!form.product_id && pRes.data[0]) {
+            setForm((prev) => ({ ...prev, product_id: String(pRes.data[0].mst_products_id) }));
+          }
+        })
+        .catch(() => {}),
+    ]);
   };
 
   useEffect(() => {
@@ -131,15 +178,16 @@ export const ManualLogbookPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Shift</label>
-                <select
+                <SearchableSelect
                   value={form.shift}
-                  onChange={(e) => setForm({ ...form, shift: e.target.value })}
-                  className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base"
-                >
-                  <option value="SHIFT_1">Shift 1</option>
-                  <option value="SHIFT_2">Shift 2</option>
-                  <option value="SHIFT_3">Shift 3</option>
-                </select>
+                  options={[
+                    { value: 'SHIFT_1', label: 'Shift 1' },
+                    { value: 'SHIFT_2', label: 'Shift 2' },
+                    { value: 'SHIFT_3', label: 'Shift 3' },
+                  ]}
+                  onChange={(val) => setForm({ ...form, shift: val })}
+                  triggerClassName="py-3 rounded-xl text-base"
+                />
               </div>
             </div>
 
@@ -147,34 +195,54 @@ export const ManualLogbookPage: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Mesin Manual *
               </label>
-              <select
+              <SearchableSelect
                 required
                 value={form.machine_id}
-                onChange={(e) => setForm({ ...form, machine_id: e.target.value })}
-                className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm"
-              >
-                {machines.map((m) => (
-                  <option key={m.mst_machines_id} value={m.mst_machines_id}>
-                    {m.machine_code} — {m.machine_name}
-                  </option>
-                ))}
-              </select>
+                searchPlaceholder="Cari kode / nama mesin..."
+                options={machines.map((m) => ({
+                  value: m.mst_machines_id,
+                  label: `${m.machine_code} — ${m.machine_name}`,
+                  sublabel: m.brand_model,
+                }))}
+                onSearch={async (q) => {
+                  const res = await apiFetch<{ data: any[] }>(
+                    `/api/machines?area=PRODUKSI&control_mode=MANUAL&limit=10&search=${encodeURIComponent(q)}`
+                  );
+                  return res.data.map((m) => ({
+                    value: m.mst_machines_id,
+                    label: `${m.machine_code} — ${m.machine_name}`,
+                    sublabel: m.brand_model,
+                  }));
+                }}
+                onChange={(val) => setForm({ ...form, machine_id: val })}
+                triggerClassName="py-3 rounded-xl text-sm"
+              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Produk *</label>
-              <select
+              <SearchableSelect
                 required
                 value={form.product_id}
-                onChange={(e) => setForm({ ...form, product_id: e.target.value })}
-                className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm"
-              >
-                {products.map((p) => (
-                  <option key={p.mst_products_id} value={p.mst_products_id}>
-                    {p.product_code} — {p.product_name}
-                  </option>
-                ))}
-              </select>
+                searchPlaceholder="Cari kode / nama produk..."
+                options={products.map((p) => ({
+                  value: p.mst_products_id,
+                  label: `${p.product_code} — ${p.product_name}`,
+                  sublabel: p.dosage_form,
+                }))}
+                onSearch={async (q) => {
+                  const res = await apiFetch<{ data: any[] }>(
+                    `/api/production/products?limit=10&search=${encodeURIComponent(q)}`
+                  );
+                  return res.data.map((p) => ({
+                    value: p.mst_products_id,
+                    label: `${p.product_code} — ${p.product_name}`,
+                    sublabel: p.dosage_form,
+                  }));
+                }}
+                onChange={(val) => setForm({ ...form, product_id: val })}
+                triggerClassName="py-3 rounded-xl text-sm"
+              />
             </div>
 
             <div className="grid grid-cols-3 gap-3">
@@ -244,8 +312,39 @@ export const ManualLogbookPage: React.FC = () => {
           }`}
         >
           <div className="p-4 border-b border-slate-200 font-bold text-sm text-slate-800">
-            Riwayat Logbook Mesin Manual ({logs.length})
+            Riwayat Logbook Mesin Manual ({totalLogs})
           </div>
+          <DataTableToolbar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Ketik Batch No, Produk, Mesin, Operator lalu klik Cari..."
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            sortOptions={[
+              { value: 'recorded_at', label: 'Urut: Waktu Catat' },
+              { value: 'batch_no', label: 'Urut: Batch No' },
+              { value: 'product_name', label: 'Urut: Produk' },
+              { value: 'machine_code', label: 'Urut: Mesin' },
+              { value: 'operator_name', label: 'Urut: Operator' },
+            ]}
+            sortDir={sortDir}
+            onSortDirChange={setSortDir}
+            onSubmit={() => loadLogs(1)}
+            onReset={() => {
+              setSearch('');
+              setSortBy('recorded_at');
+              setSortDir('DESC');
+              setPage(1);
+              loadLogs(1, '', 'recorded_at', 'DESC');
+            }}
+            loading={tableLoading}
+            shownCount={logs.length}
+            totalCount={totalLogs}
+            page={page}
+            totalPages={totalPages}
+            onPageChange={(nextPage) => loadLogs(nextPage)}
+            limit={50}
+          />
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b text-slate-600 uppercase">
@@ -259,7 +358,9 @@ export const ManualLogbookPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {logs.map((l) => (
                 <tr key={l.prod_batches_id}>
-                  <td className="py-2.5 px-3 tabular-nums">{l.recorded_at}</td>
+                  <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                    {formatDateTime(l.recorded_at)}
+                  </td>
                   <td className="py-2.5 px-3">
                     <div className="font-bold">{l.batch_no}</div>
                     <div className="text-slate-500">{l.product_name}</div>

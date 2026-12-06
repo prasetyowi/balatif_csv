@@ -13,9 +13,39 @@ const approveBodySchema = zod_1.z.object({
 const rejectBodySchema = zod_1.z.object({
     decision_note: zod_1.z.string().min(3).max(1000),
 });
+router.get('/inbox/count', auth_1.requireAuth, async (req, res) => {
+    try {
+        const pending_count = await approvalService_1.ApprovalService.getPendingCountForUser(req.user);
+        res.json({ pending_count });
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
 router.get('/inbox', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('APPROVAL_INBOX', 'view'), async (req, res) => {
     try {
-        const data = await approvalService_1.ApprovalService.getInboxForUser(req.user);
+        const data = await approvalService_1.ApprovalService.getInboxForUser(req.user, {
+            search: req.query.search ? String(req.query.search) : undefined,
+            sort_by: req.query.sort_by ? String(req.query.sort_by) : undefined,
+            sort_dir: req.query.sort_dir ? String(req.query.sort_dir) : undefined,
+            page: req.query.page ? Number(req.query.page) : 1,
+            limit: req.query.limit ? Number(req.query.limit) : 50,
+        });
+        res.json(data);
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+router.get('/history', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('APPROVAL_INBOX', 'view'), async (req, res) => {
+    try {
+        const data = await approvalService_1.ApprovalService.getHistoryPaged({
+            search: req.query.search ? String(req.query.search) : undefined,
+            sort_by: req.query.sort_by ? String(req.query.sort_by) : undefined,
+            sort_dir: req.query.sort_dir ? String(req.query.sort_dir) : undefined,
+            page: req.query.page ? Number(req.query.page) : 1,
+            limit: req.query.limit ? Number(req.query.limit) : 50,
+        });
         res.json(data);
     }
     catch (err) {

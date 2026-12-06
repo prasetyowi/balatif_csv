@@ -34,6 +34,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { apiFetch } from '../lib/api';
+import { formatNowWibDateTime } from '../lib/datetime';
 import { MenuNode } from '../types';
 
 const ICON_MAP: Record<string, React.FC<{ className?: string }>> = {
@@ -76,21 +78,35 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [wibTime, setWibTime] = useState('');
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
+
+  useEffect(() => {
+    if (!user || (user.approval_level ?? 0) < 1) {
+      setPendingApprovalCount(0);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = () => {
+      apiFetch<{ pending_count: number }>('/api/approvals/inbox/count')
+        .then((res) => {
+          if (!cancelled) setPendingApprovalCount(Number(res.pending_count || 0));
+        })
+        .catch(() => { });
+    };
+    fetchCount();
+    const interval = setInterval(fetchCount, 30000);
+    const onRefresh = () => fetchCount();
+    window.addEventListener('balatif:refresh-approval-badge', onRefresh);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener('balatif:refresh-approval-badge', onRefresh);
+    };
+  }, [user, location.pathname]);
 
   useEffect(() => {
     const updateClock = () => {
-      const now = new Date();
-      const fmt = new Intl.DateTimeFormat('id-ID', {
-        timeZone: 'Asia/Jakarta',
-        year: 'numeric',
-        month: 'short',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(now);
-      setWibTime(`${fmt} WIB (+07:00)`);
+      setWibTime(`${formatNowWibDateTime(new Date())} WIB (+07:00)`);
     };
     updateClock();
     const timer = setInterval(updateClock, 1000);
@@ -128,14 +144,22 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           <Link
             to={l2.route_path}
             onClick={() => setSidebarOpen(false)}
-            className={`flex-1 flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-              isActive
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-            }`}
+            className={`flex-1 flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${isActive
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
           >
             {renderIcon(l2.icon_name, 'w-4 h-4 shrink-0')}
-            <span className="truncate">{l2.menu_name}</span>
+            <span className="truncate flex-1">{l2.menu_name}</span>
+            {l2.menu_code === 'APPROVAL_INBOX' && pendingApprovalCount > 0 && (
+              <span
+                title={`${pendingApprovalCount} approval belum diproses`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold leading-none shrink-0"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                {pendingApprovalCount}
+              </span>
+            )}
           </Link>
           {hasChildren && (
             <button
@@ -157,11 +181,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   key={l3.mst_menus_id}
                   to={l3.route_path}
                   onClick={() => setSidebarOpen(false)}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                    l3Active
-                      ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                  }`}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${l3Active
+                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    }`}
                 >
                   {renderIcon(l3.icon_name, 'w-3.5 h-3.5 shrink-0')}
                   <span className="truncate">{l3.menu_name}</span>
@@ -199,11 +222,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <Link
           to="/"
           onClick={() => setSidebarOpen(false)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-            location.pathname === '/'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-          }`}
+          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${location.pathname === '/'
+            ? 'bg-blue-600 text-white'
+            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
         >
           <LayoutDashboard className="w-4 h-4" />
           <span>Dashboard Utama</span>
@@ -221,6 +243,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <span className="flex items-center gap-1.5">
                   {renderIcon(l1.icon_name, 'w-3.5 h-3.5')}
                   {l1.menu_name}
+                  {l1.menu_code === 'AUDIT_COMPLIANCE' && pendingApprovalCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">
+                      {pendingApprovalCount}
+                    </span>
+                  )}
                 </span>
                 {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
               </button>
@@ -295,9 +322,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-blue-700">
                 PT Balatif Malang — On-Premise CSV Platform
-              </div>
-              <div className="text-xs text-slate-500">
-                ALCOA+ Compliant • Personal Accountability • Immutable Audit Trail
               </div>
             </div>
           </div>

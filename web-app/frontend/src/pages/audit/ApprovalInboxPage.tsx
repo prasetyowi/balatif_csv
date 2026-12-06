@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Inbox, ShieldAlert, XCircle } from 'lucide-react';
-import { apiFetch } from '../../lib/api';
+import { CheckCircle2, FileText, Inbox, ShieldAlert, X, XCircle } from 'lucide-react';
+import { apiFetch, apiFetchBlobUrl } from '../../lib/api';
+import { formatDateTime } from '../../lib/datetime';
+import { DataTableToolbar } from '../../components/DataTableToolbar';
 import { useAuth } from '../../context/AuthContext';
 
 interface InboxItem {
@@ -16,6 +18,13 @@ interface InboxItem {
   created_at: string;
   is_self_submitted: boolean;
   can_act: boolean;
+  sampled_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  waiting_time_minutes?: number | null;
+  started_by_name?: string | null;
+  pdf_url?: string | null;
+  pdf_filename?: string | null;
   summary: Record<string, any>;
 }
 
@@ -30,27 +39,123 @@ const ENTITY_LABELS: Record<string, string> = {
 export const ApprovalInboxPage: React.FC = () => {
   const { user } = useAuth();
   const [items, setItems] = useState<InboxItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [pageItems, setPageItems] = useState(1);
+  const [totalPagesItems, setTotalPagesItems] = useState(1);
   const [history, setHistory] = useState<any[]>([]);
+  const [totalHistory, setTotalHistory] = useState(0);
+  const [pageHistory, setPageHistory] = useState(1);
+  const [totalPagesHistory, setTotalPagesHistory] = useState(1);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historySortBy, setHistorySortBy] = useState('decided_at');
+  const [historySortDir, setHistorySortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('created_at');
+  const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [activeItem, setActiveItem] = useState<InboxItem | null>(null);
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [decisionNote, setDecisionNote] = useState('');
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfTitle, setPdfTitle] = useState('');
 
-  const loadInbox = async () => {
+  const loadInbox = async (
+    nextPage = pageItems,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
+    setError('');
+    setLoading(true);
+    try {
+      const searchTerm = overrideSearch !== undefined ? overrideSearch : search;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : sortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : sortDir;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (searchTerm.trim()) p.set('search', searchTerm.trim());
+      const res = await apiFetch<{
+        items: InboxItem[];
+        history: any[];
+        total_items?: number;
+        total_history?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/approvals/inbox?${p.toString()}`);
+      setItems(res.items);
+      setTotalItems(Number(res.total_items ?? res.items.length));
+      setPageItems(Number(res.page ?? nextPage));
+      setTotalPagesItems(Number(res.total_pages ?? 1));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadHistory = async (
+    nextPage = pageHistory,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
+    setHistoryLoading(true);
+    try {
+      const searchTerm = overrideSearch !== undefined ? overrideSearch : historySearch;
+      const sBy = overrideSortBy !== undefined ? overrideSortBy : historySortBy;
+      const sDir = overrideSortDir !== undefined ? overrideSortDir : historySortDir;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sBy);
+      p.set('sort_dir', sDir);
+      if (searchTerm.trim()) p.set('search', searchTerm.trim());
+      const res = await apiFetch<{
+        data: any[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/approvals/history?${p.toString()}`);
+      setHistory(res.data);
+      setTotalHistory(Number(res.total ?? res.data.length));
+      setPageHistory(Number(res.page ?? nextPage));
+      setTotalPagesHistory(Number(res.total_pages ?? 1));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadInbox(1);
+    loadHistory(1);
+  }, []);
+
+  const openPdf = async (item: InboxItem) => {
+    if (!item.pdf_url) return;
     setError('');
     try {
-      const res = await apiFetch<{ items: InboxItem[]; history: any[] }>('/api/approvals/inbox');
-      setItems(res.items);
-      setHistory(res.history);
+      const url = await apiFetchBlobUrl(item.pdf_url);
+      setPdfTitle(
+        `${ENTITY_LABELS[item.entity_type] || item.entity_type} — ${item.pdf_filename || 'Dokumen PDF'}`
+      );
+      setPdfBlobUrl(url);
     } catch (err) {
       setError((err as Error).message);
     }
   };
 
-  useEffect(() => {
-    loadInbox();
-  }, []);
+  const closePdf = () => {
+    if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+    setPdfBlobUrl(null);
+  };
 
   const handleSubmitDecision = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +176,9 @@ export const ApprovalInboxPage: React.FC = () => {
       );
       setActiveItem(null);
       setDecisionNote('');
-      loadInbox();
+      window.dispatchEvent(new Event('balatif:refresh-approval-badge'));
+      loadInbox(pageItems);
+      loadHistory(1);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -92,7 +199,10 @@ export const ApprovalInboxPage: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={loadInbox}
+          onClick={() => {
+            loadInbox(1);
+            loadHistory(1);
+          }}
           className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold"
         >
           Muat Ulang Antrean
@@ -122,20 +232,58 @@ export const ApprovalInboxPage: React.FC = () => {
               Antrean Menunggu Keputusan Anda ({items.length})
             </h2>
           </div>
+          <DataTableToolbar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Ketik Sample Name, Batch, Pengaju, Jenis lalu klik Cari..."
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            sortOptions={[
+              { value: 'created_at', label: 'Urut: Waktu Pengajuan' },
+              { value: 'sampled_at', label: 'Urut: sampled_at' },
+              { value: 'started_at', label: 'Urut: started_at' },
+              { value: 'completed_at', label: 'Urut: completed_at' },
+              { value: 'waiting_time_minutes', label: 'Urut: waiting_time_minutes' },
+              { value: 'started_by_name', label: 'Urut: started_by' },
+              { value: 'entity_type', label: 'Urut: Jenis Transaksi' },
+            ]}
+            sortDir={sortDir}
+            onSortDirChange={setSortDir}
+            onSubmit={() => loadInbox(1)}
+            onReset={() => {
+              setSearch('');
+              setSortBy('created_at');
+              setSortDir('DESC');
+              setPageItems(1);
+              loadInbox(1, '', 'created_at', 'DESC');
+            }}
+            loading={loading}
+            shownCount={items.length}
+            totalCount={totalItems}
+            page={pageItems}
+            totalPages={totalPagesItems}
+            onPageChange={(nextPage) => loadInbox(nextPage)}
+            limit={50}
+          />
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b text-slate-600 uppercase">
-                <th className="py-3 px-4">Jenis Transaksi & Step</th>
-                <th className="py-3 px-4">Ringkasan Detail</th>
-                <th className="py-3 px-4">Pengaju</th>
-                <th className="py-3 px-4">Catatan Pengajuan</th>
-                <th className="py-3 px-4 text-right">Keputusan</th>
+                <th className="py-3 px-3">Jenis Transaksi & Step</th>
+                <th className="py-3 px-3">Ringkasan Detail</th>
+                <th className="py-3 px-3">sampled_at</th>
+                <th className="py-3 px-3">started_at</th>
+                <th className="py-3 px-3">completed_at</th>
+                <th className="py-3 px-3">started_by</th>
+                <th className="py-3 px-3">waiting_time_minutes</th>
+                <th className="py-3 px-3">File PDF</th>
+                <th className="py-3 px-3">Pengaju & Catatan</th>
+                <th className="py-3 px-3 text-right">Keputusan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {items.map((item) => (
                 <tr key={item.trx_approvals_id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3">
                     <div className="font-bold text-slate-900">
                       {ENTITY_LABELS[item.entity_type] || item.entity_type}
                     </div>
@@ -143,7 +291,7 @@ export const ApprovalInboxPage: React.FC = () => {
                       Step {item.step_order} • Butuh Level {item.required_approval_level}
                     </div>
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3">
                     {item.entity_type === 'LAB_RESULT_RELEASE' && (
                       <div>
                         <div className="font-mono font-bold">{item.summary.sample_name}</div>
@@ -205,14 +353,47 @@ export const ApprovalInboxPage: React.FC = () => {
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-4">
-                    <div>{item.submitted_by_name || 'Sistem / Agent'}</div>
+                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                    {formatDateTime(item.sampled_at)}
+                  </td>
+                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                    {formatDateTime(item.started_at)}
+                  </td>
+                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                    {formatDateTime(item.completed_at)}
+                  </td>
+                  <td className="py-3 px-3">
+                    {item.started_by_name || <span className="text-slate-400">-</span>}
+                  </td>
+                  <td className="py-3 px-3 tabular-nums whitespace-nowrap font-medium">
+                    {item.waiting_time_minutes !== null && item.waiting_time_minutes !== undefined
+                      ? `${item.waiting_time_minutes} mnt`
+                      : '-'}
+                  </td>
+                  <td className="py-3 px-3 whitespace-nowrap">
+                    {item.pdf_url ? (
+                      <button
+                        type="button"
+                        onClick={() => openPdf(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold border border-blue-200"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        Buka PDF
+                      </button>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="font-medium">{item.submitted_by_name || 'Sistem / Agent'}</div>
                     {item.submitted_by_username && (
                       <div className="text-slate-500">@{item.submitted_by_username}</div>
                     )}
+                    <div className="text-[11px] text-slate-600 max-w-xs mt-0.5">
+                      {item.comment || '-'}
+                    </div>
                   </td>
-                  <td className="py-3 px-4 text-slate-600 max-w-xs">{item.comment || '-'}</td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-3 text-right whitespace-nowrap">
                     {item.is_self_submitted ? (
                       <span
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 text-slate-500 font-semibold"
@@ -239,7 +420,7 @@ export const ApprovalInboxPage: React.FC = () => {
               ))}
               {items.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                  <td colSpan={10} className="py-8 text-center text-slate-500">
                     Tidak ada antrean approval yang menunggu level Anda saat ini.
                   </td>
                 </tr>
@@ -249,10 +430,42 @@ export const ApprovalInboxPage: React.FC = () => {
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm overflow-x-auto">
-        <h3 className="text-sm font-bold text-slate-800 mb-3">
-          Riwayat Keputusan Approval ({history.length})
-        </h3>
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+        <div className="p-4 border-b border-slate-200">
+          <h3 className="text-sm font-bold text-slate-800">
+            Riwayat Keputusan Approval ({totalHistory})
+          </h3>
+        </div>
+        <DataTableToolbar
+          searchValue={historySearch}
+          onSearchChange={setHistorySearch}
+          searchPlaceholder="Ketik Jenis, Approver, Status, Catatan lalu klik Cari..."
+          sortBy={historySortBy}
+          onSortByChange={setHistorySortBy}
+          sortOptions={[
+            { value: 'decided_at', label: 'Urut: Waktu Keputusan' },
+            { value: 'entity_type', label: 'Urut: Jenis Transaksi' },
+            { value: 'approver_name', label: 'Urut: Approver' },
+            { value: 'status', label: 'Urut: Status' },
+          ]}
+          sortDir={historySortDir}
+          onSortDirChange={setHistorySortDir}
+          onSubmit={() => loadHistory(1)}
+          onReset={() => {
+            setHistorySearch('');
+            setHistorySortBy('decided_at');
+            setHistorySortDir('DESC');
+            setPageHistory(1);
+            loadHistory(1, '', 'decided_at', 'DESC');
+          }}
+          loading={historyLoading}
+          shownCount={history.length}
+          totalCount={totalHistory}
+          page={pageHistory}
+          totalPages={totalPagesHistory}
+          onPageChange={(nextPage) => loadHistory(nextPage)}
+          limit={50}
+        />
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-slate-50 border-b text-slate-600 uppercase">
@@ -264,9 +477,11 @@ export const ApprovalInboxPage: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {history.slice(0, 50).map((h) => (
+            {history.map((h) => (
               <tr key={h.trx_approvals_id}>
-                <td className="py-2 px-3 tabular-nums">{h.decided_at}</td>
+                <td className="py-2 px-3 tabular-nums whitespace-nowrap">
+                  {formatDateTime(h.decided_at)}
+                </td>
                 <td className="py-2 px-3 font-medium">
                   {ENTITY_LABELS[h.entity_type] || h.entity_type} (Step {h.step_order})
                 </td>
@@ -287,6 +502,13 @@ export const ApprovalInboxPage: React.FC = () => {
                 <td className="py-2 px-3 text-slate-600">{h.decision_note || h.comment}</td>
               </tr>
             ))}
+            {history.length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-8 text-center text-slate-500">
+                  Belum ada riwayat keputusan approval yang cocok.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -359,6 +581,24 @@ export const ApprovalInboxPage: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {pdfBlobUrl && (
+        <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="text-sm font-bold text-slate-900">{pdfTitle}</div>
+              <button
+                type="button"
+                onClick={closePdf}
+                className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <iframe src={pdfBlobUrl} title={pdfTitle} className="flex-1 w-full border-0" />
+          </div>
         </div>
       )}
     </div>

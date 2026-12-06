@@ -16,12 +16,51 @@ const rejectBodySchema = z.object({
 });
 
 router.get(
+  '/inbox/count',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    try {
+      const pending_count = await ApprovalService.getPendingCountForUser(req.user!);
+      res.json({ pending_count });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
   '/inbox',
   requireAuth,
   requireMenuPermission('APPROVAL_INBOX', 'view'),
   async (req: Request, res: Response) => {
     try {
-      const data = await ApprovalService.getInboxForUser(req.user!);
+      const data = await ApprovalService.getInboxForUser(req.user!, {
+        search: req.query.search ? String(req.query.search) : undefined,
+        sort_by: req.query.sort_by ? String(req.query.sort_by) : undefined,
+        sort_dir: req.query.sort_dir ? String(req.query.sort_dir) : undefined,
+        page: req.query.page ? Number(req.query.page) : 1,
+        limit: req.query.limit ? Number(req.query.limit) : 50,
+      });
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
+  '/history',
+  requireAuth,
+  requireMenuPermission('APPROVAL_INBOX', 'view'),
+  async (req: Request, res: Response) => {
+    try {
+      const data = await ApprovalService.getHistoryPaged({
+        search: req.query.search ? String(req.query.search) : undefined,
+        sort_by: req.query.sort_by ? String(req.query.sort_by) : undefined,
+        sort_dir: req.query.sort_dir ? String(req.query.sort_dir) : undefined,
+        page: req.query.page ? Number(req.query.page) : 1,
+        limit: req.query.limit ? Number(req.query.limit) : 50,
+      });
       res.json(data);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });

@@ -4,7 +4,7 @@ import path from 'path';
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
-import { getDb, withTransaction } from '../../config/database';
+import { getDb, parseDataTableQuery, queryPaged, withTransaction } from '../../config/database';
 import { env } from '../../config/env';
 import { requireAuth } from '../../middleware/auth';
 import { requireApprovalLevel, requireMenuPermission } from '../../middleware/rbac';
@@ -48,6 +48,34 @@ export function computeCalibrationStatus(
   return { status: 'VALID', days_remaining: days };
 }
 
+export function resolveCalibrationOnTestDate(
+  approvedCalibrations: Array<any>,
+  machineId: string,
+  testDateOnly: string
+): {
+  status: 'VALID_ON_TEST_DATE' | 'EXPIRED_ON_TEST_DATE' | 'NO_CALIBRATION_RECORD';
+  certificate_no: string | null;
+  valid_until: string | null;
+} {
+  // Only consider approved calibrations performed on or before the test date (no future certificate fallback)
+  const matchingCal = approvedCalibrations.find(
+    (c) => c.machine_id === machineId && toDateOnlyStr(c.last_qualification_date) <= testDateOnly
+  );
+  if (!matchingCal) {
+    return { status: 'NO_CALIBRATION_RECORD', certificate_no: null, valid_until: null };
+  }
+  const calc = computeCalibrationStatus(
+    matchingCal.next_qualification_date,
+    matchingCal.approval_status,
+    testDateOnly
+  );
+  return {
+    status: calc.status === 'EXPIRED' ? 'EXPIRED_ON_TEST_DATE' : 'VALID_ON_TEST_DATE',
+    certificate_no: matchingCal.certificate_no || null,
+    valid_until: toDateOnlyStr(matchingCal.next_qualification_date),
+  };
+}
+
 router.get(
   '/',
   requireAuth,
@@ -55,24 +83,55 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const db = await getDb();
-      const rows = await db.query<any>(
-        `SELECT c.*, m.machine_code, m.machine_name, m.brand_model, m.generation_tag,
-                u.full_name AS submitted_by_name,
-                ta.trx_approvals_id AS pending_approval_id,
-                ta.required_approval_level AS pending_approval_level
-         FROM lab_calibrations c
-         INNER JOIN mst_machines m ON m.mst_machines_id = c.machine_id
-         INNER JOIN mst_users u ON u.mst_users_id = c.submitted_by_id
-         LEFT JOIN trx_approvals ta
-           ON ta.entity_type = 'LAB_CALIBRATION'
-          AND ta.entity_id = c.lab_calibrations_id
-          AND ta.status = 'PENDING'
-         WHERE c.security_level <= @maxSec
-         ORDER BY c.next_qualification_date ASC, c.lab_calibrations_id DESC`,
-        { maxSec: req.user!.security_level }
-      );
+      const dt = parseDataTableQuery(req.query, 'next_qualification_date', 'ASC', 50, 200);
+      const where: string[] = ['c.security_level <= @maxSec'];
+      const params: Record<string, unknown> = { maxSec: req.user!.security_level };
 
-      const enriched = rows.map((r) => {
+      if (dt.search) {
+        where.push(
+          `(LOWER(m.machine_code) LIKE LOWER(@q)
+            OR LOWER(m.machine_name) LIKE LOWER(@q)
+            OR LOWER(m.brand_model) LIKE LOWER(@q)
+            OR LOWER(c.certificate_no) LIKE LOWER(@q)
+            OR LOWER(c.engineer_name) LIKE LOWER(@q)
+            OR LOWER(c.vendor_name) LIKE LOWER(@q)
+            OR LOWER(COALESCE(pic.full_name, '')) LIKE LOWER(@q))`
+        );
+        params.q = `%${dt.search}%`;
+      }
+
+      const sortMap: Record<string, string> = {
+        next_qualification_date: `c.next_qualification_date ${dt.sortDir}, c.lab_calibrations_id DESC`,
+        last_qualification_date: `c.last_qualification_date ${dt.sortDir}`,
+        machine_code: `m.machine_code ${dt.sortDir}`,
+        approval_status: `c.approval_status ${dt.sortDir}`,
+        engineer_name: `c.engineer_name ${dt.sortDir}`,
+        created_at: `c.created_at ${dt.sortDir}`,
+      };
+      const orderBySql = sortMap[dt.sortBy] || sortMap.next_qualification_date;
+
+      const paged = await queryPaged<any>(db, {
+        selectSql: `c.*, m.machine_code, m.machine_name, m.brand_model, m.generation_tag,
+                    m.pic_user_id, pic.full_name AS pic_name,
+                    u.full_name AS submitted_by_name,
+                    ta.trx_approvals_id AS pending_approval_id,
+                    ta.required_approval_level AS pending_approval_level`,
+        fromWhereSql: `FROM lab_calibrations c
+                       INNER JOIN mst_machines m ON m.mst_machines_id = c.machine_id
+                       INNER JOIN mst_users u ON u.mst_users_id = c.submitted_by_id
+                       LEFT JOIN mst_users pic ON pic.mst_users_id = m.pic_user_id
+                       LEFT JOIN trx_approvals ta
+                         ON ta.entity_type = 'LAB_CALIBRATION'
+                        AND ta.entity_id = c.lab_calibrations_id
+                        AND ta.status = 'PENDING'
+                       WHERE ${where.join(' AND ')}`,
+        orderBySql,
+        params,
+        page: dt.page,
+        limit: dt.limit,
+      });
+
+      const enriched = paged.rows.map((r) => {
         const calc = computeCalibrationStatus(r.next_qualification_date, r.approval_status);
         return {
           ...r,
@@ -83,7 +142,13 @@ router.get(
         };
       });
 
-      res.json({ data: enriched });
+      res.json({
+        data: enriched,
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }

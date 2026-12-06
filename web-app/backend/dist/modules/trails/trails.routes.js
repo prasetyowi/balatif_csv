@@ -9,7 +9,7 @@ const router = (0, express_1.Router)();
 // Update/Delete routes are intentionally prohibited and omitted.
 router.get('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('SYS_AUDIT_TRAILS', 'view'), async (req, res) => {
     try {
-        const rows = await (0, auditService_1.queryAuditTrails)({
+        const paged = await (0, auditService_1.queryAuditTrailsPaged)({
             date_from: req.query.date_from,
             date_to: req.query.date_to,
             actor_username: req.query.actor_username,
@@ -17,9 +17,19 @@ router.get('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('SYS_AUDIT
             action_type: req.query.action_type,
             entity_type: req.query.entity_type,
             search: req.query.search,
-            limit: req.query.limit ? Number(req.query.limit) : 200,
+            page: req.query.page ? Number(req.query.page) : 1,
+            sort_by: req.query.sort_by,
+            sort_dir: req.query.sort_dir,
+            limit: req.query.limit ? Number(req.query.limit) : 50,
         });
-        res.json({ data: rows, count: rows.length });
+        res.json({
+            data: paged.rows,
+            count: paged.rows.length,
+            total: paged.total,
+            page: paged.page,
+            limit: paged.limit,
+            total_pages: paged.total_pages,
+        });
     }
     catch (err) {
         res.status(500).json({ error: err.message });

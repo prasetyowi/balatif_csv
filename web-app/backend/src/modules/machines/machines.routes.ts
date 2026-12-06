@@ -1,6 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { getDb, withTransaction } from '../../config/database';
+import {
+  buildLimitClauses,
+  getDb,
+  parseDataTableQuery,
+  queryPaged,
+  withTransaction,
+} from '../../config/database';
 import { requireAuth } from '../../middleware/auth';
 import { requireMenuPermission } from '../../middleware/rbac';
 import { recordAudit } from '../trails/auditService';
@@ -22,12 +28,38 @@ const machineSchema = z.object({
   is_active: z.boolean().optional().default(true),
 });
 
+async function getMachineUsageReferences(
+  db: Awaited<ReturnType<typeof getDb>>,
+  machineId: string
+): Promise<string[]> {
+  const row = await db.queryOne<{
+    lab_results_cnt: number;
+    lab_calibrations_cnt: number;
+    prod_batches_cnt: number;
+    prod_hmi_logs_cnt: number;
+  }>(
+    `SELECT
+       (SELECT COUNT(*) FROM lab_results WHERE machine_id = @id) AS lab_results_cnt,
+       (SELECT COUNT(*) FROM lab_calibrations WHERE machine_id = @id) AS lab_calibrations_cnt,
+       (SELECT COUNT(*) FROM prod_batches WHERE machine_id = @id) AS prod_batches_cnt,
+       (SELECT COUNT(*) FROM prod_hmi_logs WHERE machine_id = @id) AS prod_hmi_logs_cnt`,
+    { id: machineId }
+  );
+  const used: string[] = [];
+  if (Number(row?.lab_results_cnt || 0) > 0) used.push('Hasil Uji Lab (lab_results)');
+  if (Number(row?.lab_calibrations_cnt || 0) > 0) used.push('Kalibrasi Lab (lab_calibrations)');
+  if (Number(row?.prod_batches_cnt || 0) > 0) used.push('Batch / Logbook Produksi (prod_batches)');
+  if (Number(row?.prod_hmi_logs_cnt || 0) > 0) used.push('Log HMI Produksi (prod_hmi_logs)');
+  return used;
+}
+
 router.get(
   '/',
   requireAuth,
   async (req: Request, res: Response) => {
     try {
       const db = await getDb();
+      const dt = parseDataTableQuery(req.query, 'area_code', 'ASC', 50, 200);
       const where: string[] = ['1=1'];
       const params: Record<string, unknown> = {};
 
@@ -42,16 +74,105 @@ router.get(
       if (req.query.active_only === 'true') {
         where.push('m.is_active = 1');
       }
+      if (dt.search) {
+        where.push(
+          `(LOWER(m.machine_code) LIKE LOWER(@q)
+            OR LOWER(m.machine_name) LIKE LOWER(@q)
+            OR LOWER(m.brand_model) LIKE LOWER(@q)
+            OR LOWER(m.machine_category) LIKE LOWER(@q)
+            OR LOWER(COALESCE(u.full_name, '')) LIKE LOWER(@q))`
+        );
+        params.q = `%${dt.search}%`;
+      }
 
-      const rows = await db.query(
-        `SELECT m.*, u.full_name AS pic_name, u.username AS pic_username
-         FROM mst_machines m
-         LEFT JOIN mst_users u ON u.mst_users_id = m.pic_user_id
+      const sortMap: Record<string, string> = {
+        area_code: `m.area ${dt.sortDir}, m.machine_code ASC`,
+        machine_code: `m.machine_code ${dt.sortDir}`,
+        machine_name: `m.machine_name ${dt.sortDir}`,
+        control_mode: `m.control_mode ${dt.sortDir}`,
+        generation_tag: `m.generation_tag ${dt.sortDir}`,
+        pic_name: `u.full_name ${dt.sortDir}`,
+      };
+      const orderBySql = sortMap[dt.sortBy] || sortMap.area_code;
+
+      const paged = await queryPaged<any>(db, {
+        selectSql: `m.*, u.full_name AS pic_name, u.username AS pic_username,
+                    CASE WHEN EXISTS (SELECT 1 FROM lab_results lr WHERE lr.machine_id = m.mst_machines_id)
+                           OR EXISTS (SELECT 1 FROM lab_calibrations lc WHERE lc.machine_id = m.mst_machines_id)
+                           OR EXISTS (SELECT 1 FROM prod_batches pb WHERE pb.machine_id = m.mst_machines_id)
+                           OR EXISTS (SELECT 1 FROM prod_hmi_logs ph WHERE ph.machine_id = m.mst_machines_id)
+                         THEN 1 ELSE 0 END AS is_used`,
+        fromWhereSql: `FROM mst_machines m
+                       LEFT JOIN mst_users u ON u.mst_users_id = m.pic_user_id
+                       WHERE ${where.join(' AND ')}`,
+        orderBySql,
+        params,
+        page: dt.page,
+        limit: dt.limit,
+      });
+
+      res.json({
+        data: paged.rows,
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
+      });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
+  '/pic-options',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    try {
+      const db = await getDb();
+      const where: string[] = ['is_active = 1'];
+      const params: Record<string, unknown> = {};
+      if (req.query.search) {
+        where.push('(LOWER(full_name) LIKE LOWER(@q) OR LOWER(username) LIKE LOWER(@q) OR LOWER(department) LIKE LOWER(@q))');
+        params.q = `%${String(req.query.search).trim()}%`;
+      }
+      const { topClause, limitClause } = buildLimitClauses(req.query.limit);
+      const users = await db.query(
+        `SELECT ${topClause}mst_users_id, username, full_name, department, job_title
+         FROM mst_users
          WHERE ${where.join(' AND ')}
-         ORDER BY m.area ASC, m.machine_code ASC`,
+         ORDER BY full_name ASC${limitClause}`,
         params
       );
-      res.json({ data: rows });
+      res.json({ data: users });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
+  '/check-code',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    try {
+      const code = String(req.query.code || '').trim().toUpperCase();
+      const excludeId = req.query.exclude_id ? String(req.query.exclude_id).trim() : '';
+      if (!code) {
+        res.json({ exists: false });
+        return;
+      }
+      const db = await getDb();
+      const dup = excludeId
+        ? await db.queryOne<{ mst_machines_id: string }>(
+            `SELECT mst_machines_id FROM mst_machines WHERE UPPER(machine_code) = @code AND mst_machines_id <> @excludeId`,
+            { code, excludeId }
+          )
+        : await db.queryOne<{ mst_machines_id: string }>(
+            `SELECT mst_machines_id FROM mst_machines WHERE UPPER(machine_code) = @code`,
+            { code }
+          );
+      res.json({ exists: Boolean(dup) });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
@@ -78,7 +199,9 @@ router.post(
         { code }
       );
       if (dup) {
-        res.status(409).json({ error: `Kode mesin ${code} sudah terdaftar` });
+        res.status(409).json({
+          error: `Peringatan: Kode mesin '${code}' sudah ada dan terdaftar di sistem.`,
+        });
         return;
       }
 
@@ -148,6 +271,30 @@ router.put(
       }
 
       const d = parsed.data;
+      const existingCode = String(existing.machine_code || '').trim().toUpperCase();
+      const requestedCode =
+        d.machine_code !== undefined ? d.machine_code.trim().toUpperCase() : existingCode;
+
+      if (requestedCode !== existingCode) {
+        const usedTables = await getMachineUsageReferences(db, id);
+        if (usedTables.length > 0) {
+          res.status(409).json({
+            error: `Kode mesin '${existingCode}' tidak dapat diganti karena alat sudah digunakan pada tabel: ${usedTables.join(', ')}.`,
+          });
+          return;
+        }
+        const dup = await db.queryOne(
+          `SELECT mst_machines_id FROM mst_machines WHERE UPPER(machine_code) = @code AND mst_machines_id <> @id`,
+          { code: requestedCode, id }
+        );
+        if (dup) {
+          res.status(409).json({
+            error: `Peringatan: Kode mesin '${requestedCode}' sudah ada dan digunakan oleh alat lain.`,
+          });
+          return;
+        }
+      }
+
       const updates: string[] = [];
       const params: Record<string, unknown> = { id, updated_at: formatWibTimestamp() };
       const setField = (k: string, v: unknown) => {
@@ -156,6 +303,7 @@ router.put(
           params[k] = v;
         }
       };
+      if (d.machine_code !== undefined) setField('machine_code', requestedCode);
       setField('machine_name', d.machine_name?.trim());
       setField('area', d.area);
       setField('machine_category', d.machine_category?.trim().toUpperCase());
@@ -216,11 +364,16 @@ router.delete(
         return;
       }
 
+      const usedTables = await getMachineUsageReferences(db, id);
+      if (usedTables.length > 0) {
+        res.status(409).json({
+          error: `Alat '${existing.machine_code}' tidak dapat dihapus karena sudah digunakan pada tabel: ${usedTables.join(', ')}.`,
+        });
+        return;
+      }
+
       await withTransaction(async (tx) => {
-        await tx.execute(
-          `UPDATE mst_machines SET is_active = 0, updated_at = @now WHERE mst_machines_id = @id`,
-          { id, now: formatWibTimestamp() }
-        );
+        await tx.execute(`DELETE FROM mst_machines WHERE mst_machines_id = @id`, { id });
         await recordAudit(
           {
             actor_user_id: req.user!.mst_users_id,
@@ -231,9 +384,8 @@ router.delete(
             action_type: 'DELETE',
             entity_type: 'mst_machines',
             entity_id: id,
-            old_values: { is_active: existing.is_active },
-            new_values: { is_active: 0 },
-            notes: `Menonaktifkan mesin ${existing.machine_code} (soft delete CSV)`,
+            old_values: existing,
+            notes: `Menghapus master mesin ${existing.machine_code} (${existing.machine_name})`,
           },
           tx
         );

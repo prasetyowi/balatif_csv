@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { getDb, withTransaction } from '../../config/database';
+import { getDb, parseDataTableQuery, queryPaged, withTransaction } from '../../config/database';
 import { requireAuth } from '../../middleware/auth';
 import { requireMenuPermission } from '../../middleware/rbac';
 import { recordAudit } from '../trails/auditService';
@@ -50,7 +50,25 @@ router.get(
         return;
       }
 
-      const rows = await db.query<{
+      const dt = parseDataTableQuery(req.query, 'hierarchy', 'ASC', 50, 200);
+      const where: string[] = ['m.is_active = 1'];
+      const params: Record<string, unknown> = { roleId };
+      if (dt.search) {
+        where.push(
+          `(LOWER(m.menu_code) LIKE LOWER(@q)
+            OR LOWER(m.menu_name) LIKE LOWER(@q)
+            OR LOWER(m.route_path) LIKE LOWER(@q))`
+        );
+        params.q = `%${dt.search}%`;
+      }
+      const sortMap: Record<string, string> = {
+        hierarchy: `m.menu_level ${dt.sortDir}, m.sort_order ASC, m.mst_menus_id ASC`,
+        menu_name: `m.menu_name ${dt.sortDir}`,
+        menu_code: `m.menu_code ${dt.sortDir}`,
+      };
+      const orderBySql = sortMap[dt.sortBy] || sortMap.hierarchy;
+
+      const paged = await queryPaged<{
         menu_id: string;
         parent_id: string | null;
         menu_level: number;
@@ -64,24 +82,26 @@ router.get(
         can_delete: number | boolean | null;
         can_approve: number | boolean | null;
         can_export: number | boolean | null;
-      }>(
-        `SELECT m.mst_menus_id AS menu_id, m.parent_id, m.menu_level, m.menu_code, m.menu_name,
-                m.route_path, m.sort_order,
-                COALESCE(p.can_view, 0) AS can_view,
-                COALESCE(p.can_create, 0) AS can_create,
-                COALESCE(p.can_edit, 0) AS can_edit,
-                COALESCE(p.can_delete, 0) AS can_delete,
-                COALESCE(p.can_approve, 0) AS can_approve,
-                COALESCE(p.can_export, 0) AS can_export
-         FROM mst_menus m
-         LEFT JOIN mst_role_menu_permissions p
-           ON p.menu_id = m.mst_menus_id AND p.role_id = @roleId
-         WHERE m.is_active = 1
-         ORDER BY m.menu_level ASC, m.sort_order ASC, m.mst_menus_id ASC`,
-        { roleId }
-      );
+      }>(db, {
+        selectSql: `m.mst_menus_id AS menu_id, m.parent_id, m.menu_level, m.menu_code, m.menu_name,
+                    m.route_path, m.sort_order,
+                    COALESCE(p.can_view, 0) AS can_view,
+                    COALESCE(p.can_create, 0) AS can_create,
+                    COALESCE(p.can_edit, 0) AS can_edit,
+                    COALESCE(p.can_delete, 0) AS can_delete,
+                    COALESCE(p.can_approve, 0) AS can_approve,
+                    COALESCE(p.can_export, 0) AS can_export`,
+        fromWhereSql: `FROM mst_menus m
+                       LEFT JOIN mst_role_menu_permissions p
+                         ON p.menu_id = m.mst_menus_id AND p.role_id = @roleId
+                       WHERE ${where.join(' AND ')}`,
+        orderBySql,
+        params,
+        page: dt.page,
+        limit: dt.limit,
+      });
 
-      const normalized = rows.map((r) => ({
+      const normalized = paged.rows.map((r) => ({
         ...r,
         can_view: Boolean(r.can_view),
         can_create: Boolean(r.can_create),
@@ -91,7 +111,14 @@ router.get(
         can_export: Boolean(r.can_export),
       }));
 
-      res.json({ role, matrix: normalized });
+      res.json({
+        role,
+        matrix: normalized,
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
