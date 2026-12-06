@@ -1,0 +1,9 @@
+pdfplumber>=0.11.0
+pypdf>=4.0.0
+watchdog>=4.0.0
+requests>=2.31.0
+python-dotenv>=1.0.0
+reportlab>=4.0.0
+# Opsional untuk koneksi PLC/HMI live di lini produksi:
+# pymodbus>=3.6.0
+# asyncua>=1.0.0

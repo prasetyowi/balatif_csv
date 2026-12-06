@@ -1,0 +1,432 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { Router, Request, Response } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import { getDb, withTransaction } from '../../config/database';
+import { env } from '../../config/env';
+import { requireAgentApiKey, requireAuth } from '../../middleware/auth';
+import { requireMenuPermission } from '../../middleware/rbac';
+import { ApprovalService } from '../approvals/approvalService';
+import { recordAudit } from '../trails/auditService';
+import { formatWibDateOnly, formatWibTimestamp } from '../../utils/time';
+
+const router = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 30 * 1024 * 1024 } });
+
+const requestRematchSchema = z.object({
+  requested_sample_name: z.string().min(2).max(120).optional(),
+  requested_qc_sample_id: z.string().uuid().optional(),
+  rematch_reason: z.string().min(5).max(500),
+});
+
+function sanitizeFilename(name: string): string {
+  return name.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+function storePdfReadOnly(buffer: Buffer, originalName: string, sha256: string): string {
+  const monthDir = formatWibDateOnly().slice(0, 7);
+  const targetDir = path.join(env.pdfStorageDir, monthDir);
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const baseName = `${sha256.slice(0, 12)}_${sanitizeFilename(originalName)}`;
+  let targetPath = path.join(targetDir, baseName);
+  if (fs.existsSync(targetPath)) {
+    const existingHash = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
+    if (existingHash !== sha256) {
+      targetPath = path.join(targetDir, `${Date.now()}_${baseName}`);
+    } else {
+      return path.relative(env.pdfStorageDir, targetPath).replace(/\\/g, '/');
+    }
+  }
+
+  fs.writeFileSync(targetPath, buffer, { flag: 'wx' });
+  try {
+    fs.chmodSync(targetPath, 0o444);
+  } catch {
+    // Windows chmod sets read-only bit cleanly
+  }
+  return path.relative(env.pdfStorageDir, targetPath).replace(/\\/g, '/');
+}
+
+router.post(
+  '/ingest',
+  requireAgentApiKey,
+  upload.single('file'),
+  async (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      let pdfBuffer: Buffer | null = null;
+      let originalFilename = body.pdf_original_filename || 'lab_report.pdf';
+
+      if (req.file) {
+        pdfBuffer = req.file.buffer;
+        originalFilename = req.file.originalname || originalFilename;
+      } else if (body.pdf_base64) {
+        pdfBuffer = Buffer.from(String(body.pdf_base64), 'base64');
+      }
+
+      if (!pdfBuffer || pdfBuffer.length === 0) {
+        res.status(400).json({ error: 'File PDF wajib disertakan (multipart file atau pdf_base64)' });
+        return;
+      }
+
+      const computedSha256 = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
+      if (body.sha256_checksum && String(body.sha256_checksum).toLowerCase() !== computedSha256) {
+        res.status(400).json({
+          error: 'Integritas PDF gagal: SHA-256 checksum tidak cocok dengan biner PDF yang diterima',
+        });
+        return;
+      }
+
+      const sampleName = String(body.sample_name || '').trim();
+      if (!sampleName) {
+        res.status(400).json({ error: 'sample_name hasil parsing PDF wajib diisi' });
+        return;
+      }
+
+      const machineCode = String(body.machine_code || '').trim().toUpperCase();
+      const db = await getDb();
+      const machine = await db.queryOne<{ mst_machines_id: string; machine_code: string }>(
+        `SELECT mst_machines_id, machine_code FROM mst_machines WHERE UPPER(machine_code) = @code`,
+        { code: machineCode }
+      );
+      if (!machine) {
+        res.status(404).json({ error: `Mesin/Instrumen '${machineCode}' tidak ditemukan di Master Mesin` });
+        return;
+      }
+
+      const analystName = String(body.analyst_name || 'Unknown Analyst').trim();
+      const analystUser = await db.queryOne<{ mst_users_id: string }>(
+        `SELECT mst_users_id FROM mst_users WHERE LOWER(full_name) = LOWER(@name) OR LOWER(username) = LOWER(@name)`,
+        { name: analystName }
+      );
+
+      const qcSample = await db.queryOne<{ qc_samples_id: string; sample_name: string; status: string }>(
+        `SELECT qc_samples_id, sample_name, status FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sampleName)`,
+        { sampleName }
+      );
+
+      const matchStatus = qcSample ? 'MATCHED' : 'UNMATCHED';
+      const relStoragePath = storePdfReadOnly(pdfBuffer, originalFilename, computedSha256);
+      const now = formatWibTimestamp();
+      const analyzedAt = body.analyzed_at ? String(body.analyzed_at) : now;
+
+      const labResultId = await withTransaction(async (tx) => {
+        const newId = await tx.insert('lab_results', {
+          qc_sample_id: qcSample ? qcSample.qc_samples_id : null,
+          sample_name: sampleName,
+          result_id: body.result_id ? String(body.result_id) : null,
+          machine_id: machine.mst_machines_id,
+          analyst_user_id: analystUser ? analystUser.mst_users_id : null,
+          analyst_name: analystName,
+          analyzed_at: analyzedAt,
+          vial_no: body.vial_no ? String(body.vial_no) : null,
+          injection_no: body.injection_no ? String(body.injection_no) : null,
+          injection_volume: body.injection_volume ? Number(Number(body.injection_volume).toFixed(3)) : null,
+          run_time_min: body.run_time_min ? Number(Number(body.run_time_min).toFixed(2)) : null,
+          pdf_original_filename: originalFilename,
+          pdf_storage_path: relStoragePath,
+          pdf_size_bytes: pdfBuffer!.length,
+          sha256_checksum: computedSha256,
+          match_status: matchStatus,
+          release_status: 'PENDING_SPV',
+          format_version: body.format_version === 'ARSIP_LAMA' ? 'ARSIP_LAMA' : 'FORMAT_BARU',
+          raw_metadata_json: body.raw_metadata_json
+            ? typeof body.raw_metadata_json === 'string'
+              ? body.raw_metadata_json
+              : JSON.stringify(body.raw_metadata_json)
+            : null,
+          security_level: 1,
+          ingested_at: now,
+        });
+
+        if (qcSample) {
+          await tx.execute(
+            `UPDATE qc_samples SET status = 'ANALYZED' WHERE qc_samples_id = @id AND status = 'QUEUED'`,
+            { id: qcSample.qc_samples_id }
+          );
+
+          // Start 2-tier Release workflow: PENDING_SPV -> PENDING_PM -> RELEASED
+          await ApprovalService.enqueueStep(
+            {
+              entity_type: 'LAB_RESULT_RELEASE',
+              entity_id: newId,
+              submitted_by_id: analystUser ? analystUser.mst_users_id : null,
+              required_approval_level: 1,
+              step_order: 1,
+              note: `Rilis hasil uji ${sampleName} (${machine.machine_code})`,
+            },
+            tx
+          );
+        }
+
+        await recordAudit(
+          {
+            actor_user_id: null,
+            actor_username: 'python-watcher-agent',
+            actor_role: 'SYSTEM_AGENT',
+            ip_address: req.clientIp || '127.0.0.1',
+            module_name: 'LAB_INGEST',
+            action_type: 'INGEST_PDF',
+            entity_type: 'lab_results',
+            entity_id: newId,
+            new_values: {
+              sample_name: sampleName,
+              machine_code: machine.machine_code,
+              sha256_checksum: computedSha256,
+              match_status: matchStatus,
+              release_status: 'PENDING_SPV',
+              pdf_storage_path: relStoragePath,
+            },
+            notes: `Ingest otomatis PDF ${originalFilename} dari ${machine.machine_code} (${matchStatus})`,
+          },
+          tx
+        );
+
+        return newId;
+      });
+
+      res.status(201).json({
+        lab_results_id: labResultId,
+        sample_name: sampleName,
+        qc_sample_id: qcSample?.qc_samples_id ?? null,
+        match_status: matchStatus,
+        release_status: 'PENDING_SPV',
+        sha256_checksum: computedSha256,
+        pdf_storage_path: relStoragePath,
+      });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.post(
+  '/results/:id/request-rematch',
+  requireAuth,
+  requireMenuPermission('QC_ANDON_UNMATCHED', 'create'),
+  async (req: Request, res: Response) => {
+    try {
+      const labResultId = String(req.params.id);
+      const parsed = requestRematchSchema.safeParse(req.body);
+      if (!parsed.success || (!parsed.data.requested_sample_name && !parsed.data.requested_qc_sample_id)) {
+        res.status(400).json({
+          error: 'Target sampel QC (requested_sample_name atau requested_qc_sample_id) dan alasan koreksi wajib diisi',
+        });
+        return;
+      }
+
+      const db = await getDb();
+      const lr = await db.queryOne<any>(
+        `SELECT * FROM lab_results WHERE lab_results_id = @id`,
+        { id: labResultId }
+      );
+      if (!lr) {
+        res.status(404).json({ error: 'Hasil uji lab tidak ditemukan' });
+        return;
+      }
+      if (lr.match_status !== 'UNMATCHED') {
+        res.status(400).json({ error: 'Hanya hasil uji berstatus UNMATCHED yang dapat diajukan koreksi' });
+        return;
+      }
+
+      let targetQc: any = null;
+      if (parsed.data.requested_qc_sample_id) {
+        targetQc = await db.queryOne<any>(
+          `SELECT * FROM qc_samples WHERE qc_samples_id = @id`,
+          { id: parsed.data.requested_qc_sample_id }
+        );
+      } else if (parsed.data.requested_sample_name) {
+        targetQc = await db.queryOne<any>(
+          `SELECT * FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sn)`,
+          { sn: parsed.data.requested_sample_name.trim() }
+        );
+      }
+
+      if (!targetQc) {
+        res.status(404).json({ error: 'Sampel QC target tidak ditemukan di antrean QC' });
+        return;
+      }
+
+      const now = formatWibTimestamp();
+      const approvalId = await withTransaction(async (tx) => {
+        await tx.execute(
+          `UPDATE lab_results
+           SET requested_sample_name = @reqName,
+               requested_qc_sample_id = @reqQcId,
+               rematch_reason = @reason,
+               rematch_requested_by_id = @uid,
+               rematch_requested_at = @now,
+               rejection_note = NULL
+           WHERE lab_results_id = @id`,
+          {
+            id: labResultId,
+            reqName: targetQc.sample_name,
+            reqQcId: targetQc.qc_samples_id,
+            reason: parsed.data.rematch_reason.trim(),
+            uid: req.user!.mst_users_id,
+            now,
+          }
+        );
+
+        const appId = await ApprovalService.enqueueStep(
+          {
+            entity_type: 'LAB_RESULT_REMATCH',
+            entity_id: labResultId,
+            submitted_by_id: req.user!.mst_users_id,
+            required_approval_level: 1,
+            step_order: 1,
+            note: `Pengajuan koreksi typo '${lr.sample_name}' -> '${targetQc.sample_name}': ${parsed.data.rematch_reason.trim()}`,
+          },
+          tx
+        );
+
+        await recordAudit(
+          {
+            actor_user_id: req.user!.mst_users_id,
+            actor_username: req.user!.username,
+            actor_role: req.user!.role_code,
+            ip_address: req.clientIp || '127.0.0.1',
+            module_name: 'QC_ANDON',
+            action_type: 'REQUEST_REMATCH',
+            entity_type: 'lab_results',
+            entity_id: labResultId,
+            old_values: { sample_name: lr.sample_name, match_status: lr.match_status },
+            new_values: {
+              requested_sample_name: targetQc.sample_name,
+              requested_qc_sample_id: targetQc.qc_samples_id,
+              rematch_reason: parsed.data.rematch_reason.trim(),
+            },
+            notes: `Pengajuan rematch oleh operator ${req.user!.username}`,
+          },
+          tx
+        );
+
+        return appId;
+      });
+
+      res.status(201).json({
+        ok: true,
+        trx_approvals_id: approvalId,
+        requested_sample_name: targetQc.sample_name,
+        status: 'PENDING_SPV',
+      });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
+  '/results',
+  requireAuth,
+  requireMenuPermission('LAB_RESULTS', 'view'),
+  async (req: Request, res: Response) => {
+    try {
+      const db = await getDb();
+      const where: string[] = ['lr.security_level <= @maxSec'];
+      const params: Record<string, unknown> = { maxSec: req.user!.security_level };
+
+      if (req.query.match_status) {
+        where.push('lr.match_status = @matchStatus');
+        params.matchStatus = req.query.match_status;
+      }
+      if (req.query.release_status) {
+        where.push('lr.release_status = @releaseStatus');
+        params.releaseStatus = req.query.release_status;
+      }
+      if (req.query.format_version) {
+        where.push('lr.format_version = @fmt');
+        params.fmt = req.query.format_version;
+      }
+      if (req.query.search) {
+        where.push(
+          '(LOWER(lr.sample_name) LIKE LOWER(@q) OR LOWER(lr.analyst_name) LIKE LOWER(@q) OR LOWER(m.machine_code) LIKE LOWER(@q))'
+        );
+        params.q = `%${req.query.search}%`;
+      }
+
+      const rows = await db.query(
+        `SELECT lr.*, m.machine_code, m.machine_name, m.generation_tag,
+                qc.batch_no, qc.product_name, qc.shift, qc.sampled_at,
+                rev.full_name AS reviewed_by_name,
+                rel.full_name AS released_by_name,
+                ta.trx_approvals_id AS pending_approval_id,
+                ta.required_approval_level AS pending_approval_level,
+                ta.submitted_by_id AS pending_submitted_by_id
+         FROM lab_results lr
+         INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+         LEFT JOIN qc_samples qc ON qc.qc_samples_id = lr.qc_sample_id
+         LEFT JOIN mst_users rev ON rev.mst_users_id = lr.reviewed_by_id
+         LEFT JOIN mst_users rel ON rel.mst_users_id = lr.released_by_id
+         LEFT JOIN trx_approvals ta
+           ON ta.entity_type = 'LAB_RESULT_RELEASE'
+          AND ta.entity_id = lr.lab_results_id
+          AND ta.status = 'PENDING'
+         WHERE ${where.join(' AND ')}
+         ORDER BY lr.analyzed_at DESC, lr.lab_results_id DESC`,
+        params
+      );
+      res.json({ data: rows });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
+  '/results/:id/pdf',
+  requireAuth,
+  async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id);
+      const db = await getDb();
+      const row = await db.queryOne<{
+        lab_results_id: string;
+        pdf_storage_path: string;
+        pdf_original_filename: string;
+        sha256_checksum: string;
+        security_level: number;
+      }>(
+        `SELECT lab_results_id, pdf_storage_path, pdf_original_filename, sha256_checksum, security_level
+         FROM lab_results WHERE lab_results_id = @id`,
+        { id }
+      );
+
+      if (!row) {
+        res.status(404).json({ error: 'Dokumen hasil uji tidak ditemukan' });
+        return;
+      }
+      if (row.security_level > req.user!.security_level) {
+        res.status(403).json({ error: 'Security level akun tidak mencukupi untuk melihat PDF ini' });
+        return;
+      }
+
+      const fullPath = path.resolve(env.pdfStorageDir, row.pdf_storage_path);
+      if (!fullPath.startsWith(env.pdfStorageDir) || !fs.existsSync(fullPath)) {
+        res.status(404).json({ error: 'Berkas PDF fisik tidak ditemukan di penyimpanan read-only' });
+        return;
+      }
+
+      const buf = fs.readFileSync(fullPath);
+      const actualHash = crypto.createHash('sha256').update(buf).digest('hex');
+      if (actualHash !== row.sha256_checksum) {
+        res.status(409).json({
+          error: 'PERINGATAN INTEGRITAS ALCOA+: Checksum SHA-256 berkas PDF tidak cocok dengan database!',
+        });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${sanitizeFilename(row.pdf_original_filename)}"`);
+      res.setHeader('X-Content-SHA256', actualHash);
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+export default router;

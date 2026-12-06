@@ -1,0 +1,504 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import bcrypt from 'bcryptjs';
+import { env } from '../config/env';
+
+interface SqliteDatabase {
+  exec(sqlText: string): void;
+  prepare(sqlText: string): {
+    all(...params: unknown[]): unknown[];
+    get(...params: unknown[]): unknown;
+    run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  };
+  close(): void;
+}
+
+export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = false): void {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  if (reset && fs.existsSync(dbPath)) {
+    fs.unlinkSync(dbPath);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { DatabaseSync } = require('node:sqlite') as {
+    DatabaseSync: new (filePath: string) => SqliteDatabase;
+  };
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mst_roles (
+      mst_roles_id TEXT PRIMARY KEY,
+      role_code TEXT NOT NULL UNIQUE,
+      role_name TEXT NOT NULL,
+      description TEXT,
+      default_security_level INTEGER NOT NULL CHECK (default_security_level IN (1, 2, 3)),
+      default_approval_level INTEGER NOT NULL DEFAULT 0 CHECK (default_approval_level IN (0, 1, 2)),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS mst_users (
+      mst_users_id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role_id TEXT NOT NULL REFERENCES mst_roles(mst_roles_id),
+      department TEXT NOT NULL CHECK (department IN ('QC', 'LAB', 'PRODUKSI', 'QA', 'IT')),
+      job_title TEXT NOT NULL,
+      security_level INTEGER NOT NULL CHECK (security_level IN (1, 2, 3)),
+      approval_level INTEGER NOT NULL DEFAULT 0 CHECK (approval_level IN (0, 1, 2)),
+      supervisor_id TEXT NULL REFERENCES mst_users(mst_users_id),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      last_login_at TEXT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      CHECK (LOWER(username) NOT IN ('admin', 'administrator', 'root', 'superuser', 'shared', 'generic'))
+    );
+
+    CREATE TABLE IF NOT EXISTS mst_menus (
+      mst_menus_id TEXT PRIMARY KEY,
+      parent_id TEXT NULL REFERENCES mst_menus(mst_menus_id),
+      menu_level INTEGER NOT NULL CHECK (menu_level IN (1, 2, 3)),
+      menu_code TEXT NOT NULL UNIQUE,
+      menu_name TEXT NOT NULL,
+      route_path TEXT NOT NULL,
+      icon_name TEXT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS mst_role_menu_permissions (
+      mst_role_menu_permissions_id TEXT PRIMARY KEY,
+      role_id TEXT NOT NULL REFERENCES mst_roles(mst_roles_id) ON DELETE CASCADE,
+      menu_id TEXT NOT NULL REFERENCES mst_menus(mst_menus_id) ON DELETE CASCADE,
+      can_view INTEGER NOT NULL DEFAULT 0,
+      can_create INTEGER NOT NULL DEFAULT 0,
+      can_edit INTEGER NOT NULL DEFAULT 0,
+      can_delete INTEGER NOT NULL DEFAULT 0,
+      can_approve INTEGER NOT NULL DEFAULT 0,
+      can_export INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      UNIQUE (role_id, menu_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS mst_user_menu_overrides (
+      mst_user_menu_overrides_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES mst_users(mst_users_id) ON DELETE CASCADE,
+      menu_id TEXT NOT NULL REFERENCES mst_menus(mst_menus_id) ON DELETE CASCADE,
+      can_view INTEGER NULL,
+      can_create INTEGER NULL,
+      can_edit INTEGER NULL,
+      can_delete INTEGER NULL,
+      can_approve INTEGER NULL,
+      can_export INTEGER NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      UNIQUE (user_id, menu_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS mst_machines (
+      mst_machines_id TEXT PRIMARY KEY,
+      machine_code TEXT NOT NULL UNIQUE,
+      machine_name TEXT NOT NULL,
+      area TEXT NOT NULL CHECK (area IN ('LAB', 'PRODUKSI')),
+      machine_category TEXT NOT NULL,
+      control_mode TEXT NOT NULL CHECK (control_mode IN ('PROPRIETARY_PC', 'HMI', 'MANUAL')),
+      brand_model TEXT NOT NULL,
+      generation_tag TEXT NOT NULL CHECK (generation_tag IN ('TUA', 'MENENGAH', 'BARU')),
+      pic_user_id TEXT NULL REFERENCES mst_users(mst_users_id),
+      watch_folder_path TEXT NULL,
+      hmi_connection_config TEXT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS mst_products (
+      mst_products_id TEXT PRIMARY KEY,
+      product_code TEXT NOT NULL UNIQUE,
+      product_name TEXT NOT NULL,
+      dosage_form TEXT NOT NULL DEFAULT 'TABLET',
+      std_tablet_weight_mg REAL NOT NULL CHECK (std_tablet_weight_mg > 0),
+      deviation_tolerance_pct REAL NOT NULL DEFAULT 0.10,
+      punch_die_spec TEXT NULL,
+      sop_reference TEXT NULL,
+      approval_status TEXT NOT NULL DEFAULT 'APPROVED',
+      submitted_by_id TEXT NULL,
+      reviewed_by_id TEXT NULL,
+      reviewed_at TEXT NULL,
+      approved_by_id TEXT NULL,
+      approved_at TEXT NULL,
+      rejection_note TEXT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS qc_samples (
+      qc_samples_id TEXT PRIMARY KEY,
+      sample_name TEXT NOT NULL UNIQUE,
+      product_id TEXT NULL REFERENCES mst_products(mst_products_id),
+      product_name TEXT NOT NULL,
+      batch_no TEXT NOT NULL,
+      shift TEXT NOT NULL CHECK (shift IN ('SHIFT_1', 'SHIFT_2', 'SHIFT_3')),
+      volume_ml REAL NOT NULL CHECK (volume_ml >= 0),
+      test_type TEXT NOT NULL CHECK (test_type IN ('RUTIN', 'STABILITAS', 'RETAIN')),
+      sampled_by_id TEXT NOT NULL REFERENCES mst_users(mst_users_id),
+      sampled_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'QUEUED' CHECK (status IN ('QUEUED', 'ANALYZED', 'RECONCILED')),
+      security_level INTEGER NOT NULL DEFAULT 1,
+      notes TEXT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS lab_results (
+      lab_results_id TEXT PRIMARY KEY,
+      qc_sample_id TEXT NULL REFERENCES qc_samples(qc_samples_id),
+      sample_name TEXT NOT NULL,
+      result_id TEXT NULL,
+      machine_id TEXT NOT NULL REFERENCES mst_machines(mst_machines_id),
+      analyst_user_id TEXT NULL REFERENCES mst_users(mst_users_id),
+      analyst_name TEXT NOT NULL,
+      analyzed_at TEXT NOT NULL,
+      vial_no TEXT NULL,
+      injection_no TEXT NULL,
+      injection_volume REAL NULL,
+      run_time_min REAL NULL,
+      pdf_original_filename TEXT NOT NULL,
+      pdf_storage_path TEXT NOT NULL,
+      pdf_size_bytes INTEGER NOT NULL DEFAULT 0,
+      sha256_checksum TEXT NOT NULL,
+      match_status TEXT NOT NULL CHECK (match_status IN ('MATCHED', 'UNMATCHED', 'RECONCILED')),
+      format_version TEXT NOT NULL DEFAULT 'FORMAT_BARU' CHECK (format_version IN ('FORMAT_BARU', 'ARSIP_LAMA')),
+      raw_metadata_json TEXT NULL,
+      reconciled_by_id TEXT NULL REFERENCES mst_users(mst_users_id),
+      reconciled_at TEXT NULL,
+      reconcile_reason TEXT NULL,
+      release_status TEXT NOT NULL DEFAULT 'PENDING_SPV',
+      requested_sample_name TEXT NULL,
+      requested_qc_sample_id TEXT NULL,
+      rematch_reason TEXT NULL,
+      rematch_requested_by_id TEXT NULL,
+      rematch_requested_at TEXT NULL,
+      reviewed_by_id TEXT NULL,
+      reviewed_at TEXT NULL,
+      released_by_id TEXT NULL,
+      released_at TEXT NULL,
+      rejection_note TEXT NULL,
+      security_level INTEGER NOT NULL DEFAULT 1,
+      ingested_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS lab_calibrations (
+      lab_calibrations_id TEXT PRIMARY KEY,
+      machine_id TEXT NOT NULL REFERENCES mst_machines(mst_machines_id),
+      qualification_type TEXT NOT NULL CHECK (qualification_type IN ('IQ', 'OQ', 'PQ', 'IQ/OQ/PQ', 'KALIBRASI_BERKALA')),
+      last_qualification_date TEXT NOT NULL,
+      next_qualification_date TEXT NOT NULL,
+      engineer_name TEXT NOT NULL,
+      vendor_name TEXT NOT NULL,
+      certificate_no TEXT NOT NULL,
+      certificate_file_path TEXT NULL,
+      certificate_sha256 TEXT NULL,
+      approval_status TEXT NOT NULL DEFAULT 'PENDING_SPV' CHECK (approval_status IN ('PENDING_REVIEW', 'PENDING_FINAL', 'PENDING_SPV', 'PENDING_PM', 'APPROVED', 'REJECTED')),
+      submitted_by_id TEXT NOT NULL REFERENCES mst_users(mst_users_id),
+      security_level INTEGER NOT NULL DEFAULT 2,
+      notes TEXT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS prod_batches (
+      prod_batches_id TEXT PRIMARY KEY,
+      batch_no TEXT NOT NULL,
+      product_id TEXT NOT NULL REFERENCES mst_products(mst_products_id),
+      machine_id TEXT NOT NULL REFERENCES mst_machines(mst_machines_id),
+      shift TEXT NOT NULL DEFAULT 'SHIFT_1' CHECK (shift IN ('SHIFT_1', 'SHIFT_2', 'SHIFT_3')),
+      operator_id TEXT NOT NULL REFERENCES mst_users(mst_users_id),
+      raw_material_kg REAL NOT NULL DEFAULT 0,
+      target_tablets REAL NOT NULL DEFAULT 0,
+      good_tablets REAL NOT NULL DEFAULT 0,
+      reject_weight_g REAL NOT NULL DEFAULT 0,
+      reject_tablets_calc REAL NOT NULL DEFAULT 0,
+      variance_tablets REAL NOT NULL DEFAULT 0,
+      inlet_temp_c REAL NULL,
+      outlet_temp_c REAL NULL,
+      rpm REAL NULL,
+      manual_params_json TEXT NULL,
+      investigation_notes TEXT NULL,
+      investigation_note TEXT NULL,
+      linked_hmi_alarm_id TEXT NULL,
+      submitted_by_id TEXT NULL,
+      reviewed_by_id TEXT NULL,
+      reviewed_at TEXT NULL,
+      approved_by_id TEXT NULL,
+      approved_at TEXT NULL,
+      rejection_note TEXT NULL,
+      approval_status TEXT NOT NULL DEFAULT 'PENDING_SPV' CHECK (approval_status IN ('BALANCED', 'PENDING_SPV', 'PENDING_PM', 'ANOMALY_PENDING_APPROVAL', 'PENDING_FINAL_APPROVAL', 'APPROVED', 'REJECTED')),
+      security_level INTEGER NOT NULL DEFAULT 1,
+      recorded_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS prod_hmi_logs (
+      prod_hmi_logs_id TEXT PRIMARY KEY,
+      machine_id TEXT NOT NULL REFERENCES mst_machines(mst_machines_id),
+      batch_no TEXT NOT NULL,
+      log_type TEXT NOT NULL CHECK (log_type IN ('COUNTER', 'ALARM_HISTORY', 'AUDIT_CONTROL')),
+      event_code TEXT NULL,
+      description TEXT NOT NULL,
+      counter_value REAL NULL,
+      production_rate REAL NULL,
+      raw_payload_json TEXT NULL,
+      event_time TEXT NOT NULL,
+      synced_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS trx_approvals (
+      trx_approvals_id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      step_order INTEGER NOT NULL DEFAULT 1,
+      required_approval_level INTEGER NOT NULL DEFAULT 1,
+      approval_level INTEGER NOT NULL CHECK (approval_level IN (1, 2)),
+      submitted_by_id TEXT NULL,
+      approver_id TEXT NULL REFERENCES mst_users(mst_users_id),
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      comment TEXT NULL,
+      decision_note TEXT NULL,
+      decided_at TEXT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+    );
+
+    CREATE TABLE IF NOT EXISTS sys_audit_trails (
+      sys_audit_trails_id TEXT PRIMARY KEY,
+      event_time TEXT NOT NULL,
+      actor_user_id TEXT NULL,
+      actor_username TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      ip_address TEXT NOT NULL,
+      module_name TEXT NOT NULL,
+      action_type TEXT NOT NULL CHECK (action_type IN (
+        'LOGIN', 'LOGOUT', 'LOGIN_FAILED',
+        'CREATE', 'UPDATE', 'DELETE',
+        'APPROVE', 'REJECT',
+        'INGEST_PDF', 'RECONCILE', 'REQUEST_REMATCH', 'RELEASE_BATCH', 'HMI_SYNC', 'EXPORT'
+      )),
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NULL,
+      old_values_json TEXT NULL,
+      new_values_json TEXT NULL,
+      notes TEXT NULL
+    );
+
+    CREATE TRIGGER IF NOT EXISTS TR_sys_audit_trails_no_update
+    BEFORE UPDATE ON sys_audit_trails
+    BEGIN
+      SELECT RAISE(ABORT, 'CSV ALCOA+ VIOLATION: sys_audit_trails is strictly immutable.');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS TR_sys_audit_trails_no_delete
+    BEFORE DELETE ON sys_audit_trails
+    BEGIN
+      SELECT RAISE(ABORT, 'CSV ALCOA+ VIOLATION: sys_audit_trails is strictly immutable.');
+    END;
+  `);
+
+  const existingRoles = db.prepare('SELECT COUNT(*) AS cnt FROM mst_roles').get() as { cnt: number };
+  if (existingRoles.cnt === 0) {
+    seedSqliteData(db);
+  }
+  db.close();
+}
+
+function seedSqliteData(db: SqliteDatabase): void {
+  const pw = bcrypt.hashSync('Balatif#2026', 10);
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const insertRole = db.prepare(
+      `INSERT INTO mst_roles (mst_roles_id, role_code, role_name, description, default_security_level, default_approval_level) VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    const roles: Array<[string, string, string, number, number]> = [
+      ['OPERATOR_QC', 'Operator QC (Sampling)', 'Operator pengambil sampel QC hulu', 1, 0],
+      ['OPERATOR_LAB', 'Analis Laboratorium QC', 'Analis instrumen lab & hasil uji PDF', 1, 0],
+      ['OPERATOR_PRODUKSI', 'Operator Produksi', 'Operator mesin cetak, coating, FBD & batch', 1, 0],
+      ['SUPERVISOR', 'Supervisor QC / Produksi', 'Reviewer & Approver Tingkat 1', 2, 1],
+      ['PLANT_MANAGER', 'Plant Manager / QA Head', 'Final Approver Tingkat 2 & Inspeksi BPOM', 3, 2],
+      ['ADMIN_IT', 'IT CSV Administrator', 'Pengelola user, mesin, menu & hak akses', 3, 0],
+    ];
+    const roleMap = new Map<string, string>();
+    for (const r of roles) {
+      const rid = crypto.randomUUID();
+      insertRole.run(rid, ...r);
+      roleMap.set(r[0], rid);
+    }
+
+    const insertUser = db.prepare(
+      `INSERT INTO mst_users (mst_users_id, username, full_name, email, password_hash, role_id, department, job_title, security_level, approval_level, supervisor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const mgrId = crypto.randomUUID();
+    insertUser.run(mgrId, 'ratna.mgr', 'Dr. Ratna Puspita, Apt.', 'ratna.puspita@balatif.co.id', pw, roleMap.get('PLANT_MANAGER'), 'QA', 'Plant Manager', 3, 2, null);
+    const spvId = crypto.randomUUID();
+    insertUser.run(spvId, 'hendro.spv', 'Hendro Kusumo, S.Farm., Apt.', 'hendro.kusumo@balatif.co.id', pw, roleMap.get('SUPERVISOR'), 'QC', 'Supervisor QC & Validasi', 2, 1, mgrId);
+    const budiId = crypto.randomUUID();
+    insertUser.run(budiId, 'budi.qc', 'Budi Santoso', 'budi.santoso@balatif.co.id', pw, roleMap.get('OPERATOR_QC'), 'QC', 'Operator Sampling QC', 1, 0, spvId);
+    const sitiId = crypto.randomUUID();
+    insertUser.run(sitiId, 'siti.lab', 'Siti Rahmawati, S.Si.', 'siti.rahmawati@balatif.co.id', pw, roleMap.get('OPERATOR_LAB'), 'LAB', 'Analis Laboratorium Instrumen', 1, 0, spvId);
+    const andiId = crypto.randomUUID();
+    insertUser.run(andiId, 'andi.prod', 'Andi Wijaya', 'andi.wijaya@balatif.co.id', pw, roleMap.get('OPERATOR_PRODUKSI'), 'PRODUKSI', 'Operator Lini Tablet & Coating', 1, 0, spvId);
+    const agusId = crypto.randomUUID();
+    insertUser.run(agusId, 'agus.it', 'Agus Prasetyo, S.Kom.', 'agus.prasetyo@balatif.co.id', pw, roleMap.get('ADMIN_IT'), 'IT', 'CSV & Automation Engineer', 3, 0, mgrId);
+
+    const insertMenu = db.prepare(
+      `INSERT INTO mst_menus (mst_menus_id, parent_id, menu_level, menu_code, menu_name, route_path, icon_name, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const menuMap = new Map<string, string>();
+    const addMenu = (
+      parentCode: string | null,
+      level: number,
+      code: string,
+      name: string,
+      route: string,
+      icon: string,
+      order: number
+    ) => {
+      const parentId = parentCode ? menuMap.get(parentCode) ?? null : null;
+      const mid = crypto.randomUUID();
+      insertMenu.run(mid, parentId, level, code, name, route, icon, order);
+      menuMap.set(code, mid);
+    };
+
+    addMenu(null, 1, 'MASTER_DATA', 'Master Data', '/master', 'Database', 10);
+    addMenu(null, 1, 'LAB_QC', 'Laboratorium & QC', '/lab-qc', 'FlaskConical', 20);
+    addMenu(null, 1, 'PRODUKSI', 'Produksi & Mass Balance', '/produksi', 'Factory', 30);
+    addMenu(null, 1, 'AUDIT_COMPLIANCE', 'Audit & Compliance', '/audit', 'ShieldCheck', 40);
+
+    addMenu('MASTER_DATA', 2, 'MASTER_USERS', 'Master Pengguna', '/master/users', 'Users', 11);
+    addMenu('MASTER_DATA', 2, 'MASTER_MACHINES', 'Master Mesin', '/master/machines', 'Cpu', 12);
+    addMenu('MASTER_DATA', 2, 'MASTER_MENUS', 'Master Menu Web', '/master/menus', 'Menu', 13);
+    addMenu('MASTER_DATA', 2, 'MASTER_PERMISSIONS', 'Hak Akses', '/master/permissions', 'KeyRound', 14);
+    addMenu('MASTER_DATA', 2, 'MASTER_PRODUCTS', 'Resep & SOP Bobot Produk', '/master/products', 'PackageCheck', 15);
+
+    addMenu('LAB_QC', 2, 'QC_ANDON', 'Andon Input Sampling QC', '/lab-qc/andon', 'ClipboardList', 21);
+    addMenu('LAB_QC', 2, 'LAB_RESULTS', 'Hasil Uji & Ingest PDF', '/lab-qc/results', 'FileCheck2', 22);
+    addMenu('LAB_QC', 2, 'LAB_CALIBRATIONS', 'Kalibrasi Instrumen Lab', '/lab-qc/calibrations', 'Gauge', 23);
+
+    addMenu('PRODUKSI', 2, 'PROD_MANUAL_LOGBOOK', 'Logbook Mesin Manual', '/produksi/manual-logbook', 'Tablet', 31);
+    addMenu('PRODUKSI', 2, 'PROD_MASS_BALANCE', 'Kalkulasi & Mass Balance', '/produksi/mass-balance', 'Scale', 32);
+    addMenu('PRODUKSI', 2, 'PROD_HMI_CROSSCHECK', 'Log HMI Cetak Tablet', '/produksi/hmi-logs', 'Activity', 33);
+
+    addMenu('AUDIT_COMPLIANCE', 2, 'APPROVAL_INBOX', 'Kotak Masuk Approval', '/audit/approvals-inbox', 'Inbox', 40);
+    addMenu('AUDIT_COMPLIANCE', 2, 'BPOM_AUDIT_SEARCH', 'Pencarian Audit BPOM', '/audit/bpom-search', 'SearchCheck', 41);
+    addMenu('AUDIT_COMPLIANCE', 2, 'SYS_AUDIT_TRAILS', 'Audit Trail Immutable', '/audit/trails', 'History', 42);
+
+    addMenu('MASTER_USERS', 3, 'MASTER_USERS_LIST', 'Daftar Akun Personal', '/master/users/list', 'UserCheck', 111);
+    addMenu('MASTER_USERS', 3, 'MASTER_USERS_APPROVAL', 'Tingkatan Approval', '/master/users/approvals', 'GitMerge', 112);
+    addMenu('MASTER_MACHINES', 3, 'MASTER_MACHINES_LAB', 'Instrumen Laboratorium', '/master/machines/lab', 'Microscope', 121);
+    addMenu('MASTER_MACHINES', 3, 'MASTER_MACHINES_PROD', 'Mesin Lini Produksi', '/master/machines/prod', 'Cog', 122);
+    addMenu('QC_ANDON', 3, 'QC_ANDON_QUEUE', 'Antrean Sampel & Input QC', '/lab-qc/andon/queue', 'ListChecks', 211);
+    addMenu('QC_ANDON', 3, 'QC_ANDON_UNMATCHED', 'Peringatan Unmatched & Rekon', '/lab-qc/andon/unmatched', 'AlertTriangle', 212);
+    addMenu('BPOM_AUDIT_SEARCH', 3, 'BPOM_AUDIT_ACTIVE', 'Format Baru (Aktif)', '/audit/bpom-search/active', 'FileSpreadsheet', 411);
+    addMenu('BPOM_AUDIT_SEARCH', 3, 'BPOM_AUDIT_ARCHIVE', 'Database Arsip Lama', '/audit/bpom-search/archive', 'Archive', 412);
+
+    const insertPerm = db.prepare(
+      `INSERT INTO mst_role_menu_permissions (mst_role_menu_permissions_id, role_id, menu_id, can_view, can_create, can_edit, can_delete, can_approve, can_export)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+
+    const allCodes = Array.from(menuMap.keys());
+    for (const code of allCodes) {
+      const mId = menuMap.get(code)!;
+      const isMaster = code.startsWith('MASTER_');
+      const canDel = ['MASTER_USERS', 'MASTER_MACHINES', 'MASTER_MENUS', 'MASTER_PRODUCTS'].includes(code) ? 1 : 0;
+      insertPerm.run(crypto.randomUUID(), roleMap.get('ADMIN_IT'), mId, 1, isMaster ? 1 : 0, isMaster ? 1 : 0, canDel, 0, 1);
+      insertPerm.run(crypto.randomUUID(), roleMap.get('PLANT_MANAGER'), mId, 1, 1, 1, 0, 1, 1);
+      const spvApprove = ['QC_ANDON', 'QC_ANDON_UNMATCHED', 'LAB_CALIBRATIONS', 'PROD_MASS_BALANCE', 'APPROVAL_INBOX', 'LAB_RESULTS', 'MASTER_PRODUCTS'].includes(code) ? 1 : 0;
+      insertPerm.run(crypto.randomUUID(), roleMap.get('SUPERVISOR'), mId, 1, isMaster ? 0 : 1, isMaster ? 0 : 1, 0, spvApprove, 1);
+    }
+
+    for (const code of ['LAB_QC', 'QC_ANDON', 'QC_ANDON_QUEUE', 'QC_ANDON_UNMATCHED', 'LAB_RESULTS']) {
+      const canCreate = ['QC_ANDON', 'QC_ANDON_QUEUE', 'QC_ANDON_UNMATCHED'].includes(code) ? 1 : 0;
+      insertPerm.run(crypto.randomUUID(), roleMap.get('OPERATOR_QC'), menuMap.get(code)!, 1, canCreate, 0, 0, 0, 0);
+    }
+
+    for (const code of ['LAB_QC', 'QC_ANDON', 'QC_ANDON_QUEUE', 'QC_ANDON_UNMATCHED', 'LAB_RESULTS', 'LAB_CALIBRATIONS']) {
+      const canCreate = ['LAB_RESULTS', 'LAB_CALIBRATIONS', 'QC_ANDON_UNMATCHED'].includes(code) ? 1 : 0;
+      insertPerm.run(crypto.randomUUID(), roleMap.get('OPERATOR_LAB'), menuMap.get(code)!, 1, canCreate, 0, 0, 0, 0);
+    }
+
+    for (const code of ['PRODUKSI', 'PROD_MANUAL_LOGBOOK', 'PROD_MASS_BALANCE', 'PROD_HMI_CROSSCHECK']) {
+      const canCreate = ['PROD_MANUAL_LOGBOOK', 'PROD_MASS_BALANCE'].includes(code) ? 1 : 0;
+      const canEdit = code === 'PROD_MANUAL_LOGBOOK' ? 1 : 0;
+      insertPerm.run(crypto.randomUUID(), roleMap.get('OPERATOR_PRODUKSI'), menuMap.get(code)!, 1, canCreate, canEdit, 0, 0, 0);
+    }
+
+    const insertMachine = db.prepare(
+      `INSERT INTO mst_machines (mst_machines_id, machine_code, machine_name, area, machine_category, control_mode, brand_model, generation_tag, pic_user_id, watch_folder_path, hmi_connection_config)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const hplc1Id = crypto.randomUUID();
+    insertMachine.run(hplc1Id, 'HPLC-01', 'HPLC Unit 1 (Waters Legacy)', 'LAB', 'HPLC', 'PROPRIETARY_PC', 'Waters e2695 Separations Module', 'TUA', sitiId, 'C:\\LabExports\\HPLC-01\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'HPLC-02', 'HPLC Unit 2 (Shimadzu)', 'LAB', 'HPLC', 'PROPRIETARY_PC', 'Shimadzu Prominence LC-20AD', 'MENENGAH', sitiId, 'C:\\LabExports\\HPLC-02\\Reports', null);
+    const hplc3Id = crypto.randomUUID();
+    insertMachine.run(hplc3Id, 'HPLC-03', 'HPLC Unit 3 (Waters Alliance)', 'LAB', 'HPLC', 'PROPRIETARY_PC', 'Waters Alliance e2695 PDA', 'MENENGAH', sitiId, 'C:\\LabExports\\HPLC-03\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'HPLC-04', 'HPLC Unit 4 (Agilent)', 'LAB', 'HPLC', 'PROPRIETARY_PC', 'Agilent 1260 Infinity II', 'BARU', sitiId, 'C:\\LabExports\\HPLC-04\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'HPLC-05', 'HPLC Unit 5 (Ekspansi)', 'LAB', 'HPLC', 'PROPRIETARY_PC', 'Agilent 1260 Infinity II Prime', 'BARU', sitiId, 'C:\\LabExports\\HPLC-05\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'POL-01', 'Polarimeter Digital', 'LAB', 'POLARIMETER', 'PROPRIETARY_PC', 'Rudolph Autopol IV', 'MENENGAH', sitiId, 'C:\\LabExports\\POL-01\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'UV-01', 'Spektrofotometer UV-Vis', 'LAB', 'SPEKTRO', 'PROPRIETARY_PC', 'Shimadzu UV-1900i', 'BARU', sitiId, 'C:\\LabExports\\UV-01\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'TIT-01', 'Auto Titrator Potensiometrik', 'LAB', 'TITRASI', 'PROPRIETARY_PC', 'Metrohm 916 Ti-Touch', 'MENENGAH', sitiId, 'C:\\LabExports\\TIT-01\\Reports', null);
+    insertMachine.run(crypto.randomUUID(), 'FTIR-01', 'FTIR Spectrometer', 'LAB', 'FTIR', 'PROPRIETARY_PC', 'PerkinElmer Spectrum Two', 'BARU', sitiId, 'C:\\LabExports\\FTIR-01\\Reports', null);
+
+    insertMachine.run(crypto.randomUUID(), 'TBL-HMI-01', 'Mesin Cetak Tablet HMI 1', 'PRODUKSI', 'TABLET_PRESS', 'HMI', 'Fette 1200i Rotary Press', 'BARU', andiId, null, '{"protocol":"MODBUS_TCP","host":"192.168.20.11","port":502}');
+    insertMachine.run(crypto.randomUUID(), 'TBL-HMI-02', 'Mesin Cetak Tablet HMI 2', 'PRODUKSI', 'TABLET_PRESS', 'HMI', 'Korsch XL 100 HMI', 'MENENGAH', andiId, null, '{"protocol":"OPC_UA","endpoint":"opc.tcp://192.168.20.12:4840"}');
+    insertMachine.run(crypto.randomUUID(), 'GRAN-HMI-01', 'Mesin Granulasi High-Shear HMI', 'PRODUKSI', 'GRANULATOR', 'HMI', 'Diosna P/VAC 100 HMI', 'BARU', andiId, null, '{"protocol":"CSV_EXPORT","folder":"C:\\\\HMIExports\\\\GRAN-HMI-01"}');
+    insertMachine.run(crypto.randomUUID(), 'COAT-MAN-01', 'Coating Film (Kenop RPM Manual)', 'PRODUKSI', 'COATING', 'MANUAL', 'Glatt Coater Manual Series', 'TUA', andiId, null, null);
+    insertMachine.run(crypto.randomUUID(), 'FBD-MAN-01', 'Fluid Bed Dryer (FBD) Manual', 'PRODUKSI', 'FBD', 'MANUAL', 'Aeromatic FBD-60 Manual', 'TUA', andiId, null, null);
+    insertMachine.run(crypto.randomUUID(), 'MIX-MAN-01', 'Pencampuran Kering/Basah/Sirup', 'PRODUKSI', 'MIXER', 'MANUAL', 'Supermixer & Planetary Mix', 'TUA', andiId, null, null);
+    insertMachine.run(crypto.randomUUID(), 'TBL-MAN-01', 'Mesin Cetak Tablet Non-HMI', 'PRODUKSI', 'TABLET_PRESS', 'MANUAL', 'Cadmach CMB4 Manual', 'TUA', andiId, null, null);
+
+    const insertProd = db.prepare(
+      `INSERT INTO mst_products (mst_products_id, product_code, product_name, dosage_form, std_tablet_weight_mg, deviation_tolerance_pct, punch_die_spec, sop_reference)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const pctId = crypto.randomUUID();
+    insertProd.run(pctId, 'PRD-PCT500', 'Paracetamol 500 mg Tablet', 'TABLET', 500.0, 0.1, 'Punch & Die Round Flat 12.0 mm (B-Tool)', 'SOP-PRD-001 Rev.04');
+    insertProd.run(crypto.randomUUID(), 'PRD-AMX500', 'Amoxicillin 500 mg Kaplet Salut', 'KAPLET', 650.0, 0.15, 'Punch & Die Oblong 18.5 x 8.0 mm', 'SOP-PRD-008 Rev.02');
+    insertProd.run(crypto.randomUUID(), 'PRD-CTM004', 'Chlorpheniramine Maleate 4 mg', 'TABLET', 150.0, 0.1, 'Punch & Die Round Concave 7.0 mm', 'SOP-PRD-012 Rev.03');
+
+    const insertCal = db.prepare(
+      `INSERT INTO lab_calibrations (lab_calibrations_id, machine_id, qualification_type, last_qualification_date, next_qualification_date, engineer_name, vendor_name, certificate_no, approval_status, submitted_by_id, security_level, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    insertCal.run(crypto.randomUUID(), hplc3Id, 'IQ/OQ/PQ', '2026-06-15', '2027-06-15', 'Ir. Dimas Nugroho', 'PT Waters Nusantara', 'CAL-WTR-2026-003', 'APPROVED', spvId, 2, 'Kualifikasi berkala tahunan lulus semua parameter RSD < 1.0%');
+    insertCal.run(crypto.randomUUID(), hplc1Id, 'KALIBRASI_BERKALA', '2025-11-01', '2026-11-01', 'Ir. Rudi Hartono', 'PT Mitra Kalibrasi', 'CAL-WTR-2025-091', 'APPROVED', spvId, 2, 'Contoh status EXPIRED untuk demo verifikasi kepatuhan audit');
+
+    const arcSampleId = crypto.randomUUID();
+    db.prepare(
+      `INSERT INTO qc_samples (qc_samples_id, sample_name, product_id, product_name, batch_no, shift, volume_ml, test_type, sampled_by_id, sampled_at, status, security_level, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(arcSampleId, 'ARC-2024-PCT-001', pctId, 'Paracetamol 500 mg Tablet', 'B240901A', 'SHIFT_1', 25.0, 'RUTIN', budiId, '2024-09-12 08:15:00.000', 'ANALYZED', 1, 'Migrasi arsip format lama');
+
+    db.prepare(
+      `INSERT INTO lab_results (lab_results_id, qc_sample_id, sample_name, result_id, machine_id, analyst_user_id, analyst_name, analyzed_at, vial_no, injection_no, injection_volume, run_time_min, pdf_original_filename, pdf_storage_path, pdf_size_bytes, sha256_checksum, match_status, release_status, format_version, security_level, ingested_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(crypto.randomUUID(), arcSampleId, 'ARC-2024-PCT-001', 'OLD-RES-8891', hplc1Id, sitiId, 'Siti Rahmawati, S.Si.', '2024-09-12 09:05:00.000', 'V-01', '1', 10.0, 12.5, 'ARC-2024-PCT-001.pdf', 'archive/ARC-2024-PCT-001.pdf', 0, 'a'.repeat(64), 'MATCHED', 'RELEASED', 'ARSIP_LAMA', 1, '2024-09-12 09:06:00.000');
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
+if (require.main === module) {
+  const reset = process.argv.includes('--reset');
+  initializeSqliteDatabase(env.sqliteDbPath, reset);
+  console.log(`SQLite DB initialized at ${env.sqliteDbPath} (reset=${reset})`);
+}
