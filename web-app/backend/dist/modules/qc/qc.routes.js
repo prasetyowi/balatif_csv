@@ -50,7 +50,12 @@ router.get('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('QC
             OR LOWER(s.product_name) LIKE LOWER(@q)
             OR LOWER(u.full_name) LIKE LOWER(@q)
             OR LOWER(COALESCE(u_start.full_name, '')) LIKE LOWER(@q)
-            OR LOWER(COALESCE(m.machine_code, '')) LIKE LOWER(@q))`);
+            OR EXISTS (
+              SELECT 1 FROM lab_results lr_q
+              INNER JOIN mst_machines m_q ON m_q.mst_machines_id = lr_q.machine_id
+              WHERE lr_q.qc_sample_id = s.qc_samples_id
+                AND LOWER(m_q.machine_code) LIKE LOWER(@q)
+            ))`);
             params.q = `%${dt.search}%`;
         }
         const qcSortMap = {
@@ -68,31 +73,59 @@ router.get('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('QC
         const orderBySql = qcSortMap[dt.sortBy] || qcSortMap.priority;
         const paged = await (0, database_1.queryPaged)(db, {
             selectSql: `s.*, u.full_name AS sampled_by_name, u.username AS sampled_by_username,
-                    u_start.full_name AS started_by_name,
-                    lr.lab_results_id, lr.analyzed_at, lr.analyst_name, lr.match_status, lr.release_status,
-                    m.machine_code`,
+                    u_start.full_name AS started_by_name`,
             fromWhereSql: `FROM qc_samples s
                        INNER JOIN mst_users u ON u.mst_users_id = s.sampled_by_id
                        LEFT JOIN mst_users u_start ON u_start.mst_users_id = s.started_by_id
-                       LEFT JOIN lab_results lr ON lr.qc_sample_id = s.qc_samples_id
-                       LEFT JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
                        WHERE ${where.join(' AND ')}`,
             orderBySql,
             params,
             page: dt.page,
             limit: dt.limit,
         });
+        const sampleIds = paged.rows.map((r) => String(r.qc_samples_id)).filter(Boolean);
+        const labBySample = new Map();
+        if (sampleIds.length > 0) {
+            const idParams = {};
+            const ph = sampleIds.map((id, idx) => {
+                const k = `sid_${idx}`;
+                idParams[k] = id;
+                return `@${k}`;
+            });
+            const linkedLabs = await db.query(`SELECT lr.qc_sample_id, lr.lab_results_id, lr.analyzed_at, lr.analyst_name,
+                  lr.match_status, lr.release_status, lr.ingested_at, m.machine_code
+           FROM lab_results lr
+           INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+           WHERE lr.qc_sample_id IN (${ph.join(', ')})
+           ORDER BY lr.ingested_at DESC`, idParams);
+            for (const lr of linkedLabs) {
+                const key = String(lr.qc_sample_id).toLowerCase();
+                const list = labBySample.get(key) || [];
+                list.push(lr);
+                labBySample.set(key, list);
+            }
+        }
         const enriched = paged.rows.map((r) => {
-            const endRef = r.started_at || r.completed_at || r.analyzed_at;
+            const linked = labBySample.get(String(r.qc_samples_id).toLowerCase()) || [];
+            const latestLab = linked[0] || null;
+            const machineCodes = Array.from(new Set(linked.map((x) => String(x.machine_code))));
+            const endRef = r.started_at || r.completed_at || latestLab?.analyzed_at;
             const waitMin = r.waiting_time_minutes !== null && r.waiting_time_minutes !== undefined
                 ? Number(r.waiting_time_minutes)
                 : endRef
                     ? (0, time_1.diffMinutes)(r.sampled_at, endRef)
                     : null;
-            const doneAt = r.completed_at || r.analyzed_at;
+            const doneAt = r.completed_at || latestLab?.analyzed_at;
             const testDurMin = r.started_at && doneAt ? (0, time_1.diffMinutes)(r.started_at, doneAt) : null;
             return {
                 ...r,
+                lab_results_id: latestLab?.lab_results_id ?? null,
+                analyzed_at: latestLab?.analyzed_at ?? null,
+                analyst_name: latestLab?.analyst_name ?? null,
+                match_status: latestLab?.match_status ?? null,
+                release_status: latestLab?.release_status ?? null,
+                machine_code: machineCodes.length > 0 ? machineCodes.join(', ') : null,
+                lab_results_count: linked.length,
                 waiting_time_minutes: waitMin,
                 testing_duration_minutes: testDurMin,
             };
@@ -125,10 +158,14 @@ router.post('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('Q
             return;
         }
         const db = await (0, database_1.getDb)();
-        const dup = await db.queryOne(`SELECT qc_samples_id FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sampleName)`, { sampleName });
+        const batchNo = d.batch_no.trim().toUpperCase();
+        const dup = await db.queryOne(`SELECT qc_samples_id FROM qc_samples
+         WHERE LOWER(sample_name) = LOWER(@sampleName)
+           AND UPPER(batch_no) = UPPER(@batchNo)
+           AND UPPER(test_type) = UPPER(@testType)`, { sampleName, batchNo, testType: d.test_type });
         if (dup) {
             res.status(409).json({
-                error: `Duplikasi ditolak: Sample Name '${sampleName}' sudah terdaftar di sistem`,
+                error: `Duplikasi ditolak: Sample Name '${sampleName}' dengan Batch '${batchNo}' dan Jenis Uji '${d.test_type}' sudah terdaftar di sistem`,
             });
             return;
         }

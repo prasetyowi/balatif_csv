@@ -44,6 +44,7 @@ interface QcSampleRow {
   analyst_name: string | null;
   waiting_time_minutes: number | null;
   testing_duration_minutes: number | null;
+  lab_results_count?: number;
 }
 
 interface UnmatchedLabRow {
@@ -744,6 +745,11 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
                         {s.machine_code && (
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {s.machine_code} • {s.analyst_name}
+                            {(s.lab_results_count ?? 0) > 1 && (
+                              <span className="ml-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-semibold">
+                                {s.lab_results_count} hasil
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>

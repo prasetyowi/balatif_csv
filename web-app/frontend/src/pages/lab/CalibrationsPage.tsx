@@ -287,7 +287,7 @@ export const CalibrationsPage: React.FC = () => {
                   )}
                   {can('LAB_CALIBRATIONS', 'approve') &&
                     (user?.approval_level ?? 0) >= 1 &&
-                    r.submitted_by_id !== user?.mst_users_id &&
+                    (r.submitted_by_id !== user?.mst_users_id || (user?.approval_level ?? 0) >= 2) &&
                     (['PENDING_REVIEW', 'PENDING_SPV'].includes(r.approval_status) ||
                       (['PENDING_FINAL', 'PENDING_PM'].includes(r.approval_status) &&
                         (user?.approval_level ?? 0) >= 2)) && (

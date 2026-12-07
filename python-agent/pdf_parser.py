@@ -160,12 +160,26 @@ def detect_instrument_type(
     return "HPLC"
 
 
-def _detect_pdf_layout_template(text: str, detected_type: str) -> str:
-    """Pilih parser isi teks PDF tanpa mengubah hasil pencocokan mesin/instrumen dari nama file."""
+def _detect_pdf_layout_template(
+    text: str,
+    detected_type: str,
+    file_path: Optional[Path] = None,
+    hint: str = "",
+) -> str:
+    """
+    Pilih parser isi teks PDF tanpa mengubah hasil pencocokan mesin/instrumen dari nama file.
+    Jika nama file tidak memberi petunjuk eksplisit (tanpa prefix '_'), gunakan konten teks PDF sebagai fallback layout.
+    """
     if detected_type == "JASCO P-2000":
         return "JASCO P-2000"
-    if detected_type == "HPLC":
+
+    has_explicit_hplc_name = (
+        (file_path is not None and "HPLC" in file_path.stem.upper())
+        or (hint.strip().upper() == "HPLC")
+    )
+    if detected_type == "HPLC" and has_explicit_hplc_name:
         return "HPLC"
+
     if re.search(
         r"JASCO\s*P-?2000|Optical\s*Rotation\s*Monitor|Specific\s*Optical\s*Rotation|Model\s*Name\s*[:\-]?\s*P-?2000",
         text,
@@ -443,7 +457,12 @@ def parse_lab_pdf(
     checksum = compute_sha256(file_path)
     filename_machine = extract_machine_from_filename(file_path)
     detected_type = detect_instrument_type(text=text, hint=instrument_type, file_path=file_path)
-    layout_template = _detect_pdf_layout_template(text, detected_type)
+    layout_template = _detect_pdf_layout_template(
+        text,
+        detected_type,
+        file_path=file_path,
+        hint=instrument_type,
+    )
 
     extra_patterns: Dict[str, List[str]] = {}
     p_path = patterns_path or DEFAULT_PATTERNS_PATH

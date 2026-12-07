@@ -131,14 +131,16 @@ async function run() {
             test_type: 'STABILITAS',
         }, { Authorization: `Bearer ${qcAuth.token}` });
         assert_1.default.strictEqual(qcSample2.status, 201);
+        const dummyPdf2 = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Stage6Unmatched 1 >>\nendobj\n%%EOF\n');
+        const sha256Unmatched = crypto_1.default.createHash('sha256').update(dummyPdf2).digest('hex');
         const ingestUnmatched = await reqJson(baseUrl, 'POST', '/api/lab/ingest', {
             sample_name: 'AMX-S6-TYPO',
             machine_code: 'HPLC-03',
             analyst_name: 'Siti Rahmawati, S.Si.',
             analyzed_at: '2026-12-05 19:10:00.000',
             pdf_original_filename: 'AMX-TYPO.pdf',
-            pdf_base64: dummyPdf.toString('base64'),
-            sha256_checksum: sha256,
+            pdf_base64: dummyPdf2.toString('base64'),
+            sha256_checksum: sha256Unmatched,
         }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
         assert_1.default.strictEqual(ingestUnmatched.data.match_status, 'UNMATCHED');
         const reqRematch = await reqJson(baseUrl, 'POST', `/api/lab/results/${ingestUnmatched.data.lab_results_id}/request-rematch`, {

@@ -12,6 +12,7 @@ const approveBodySchema = zod_1.z.object({
 });
 const rejectBodySchema = zod_1.z.object({
     decision_note: zod_1.z.string().min(3).max(1000),
+    reject_type: zod_1.z.enum(['REJECTED', 'OOS']).optional().default('REJECTED'),
 });
 router.get('/inbox/count', auth_1.requireAuth, async (req, res) => {
     try {
@@ -80,7 +81,7 @@ router.post('/:id/reject', auth_1.requireAuth, (0, rbac_1.requireApprovalLevel)(
             });
             return;
         }
-        const result = await approvalService_1.ApprovalService.processDecision(String(req.params.id), 'REJECT', parsed.data.decision_note, req.user, req.clientIp || '127.0.0.1');
+        const result = await approvalService_1.ApprovalService.processDecision(String(req.params.id), 'REJECT', parsed.data.decision_note, req.user, req.clientIp || '127.0.0.1', parsed.data.reject_type);
         res.json({ ok: true, ...result });
     }
     catch (err) {

@@ -141,7 +141,7 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
 
     CREATE TABLE IF NOT EXISTS qc_samples (
       qc_samples_id TEXT PRIMARY KEY,
-      sample_name TEXT NOT NULL UNIQUE,
+      sample_name TEXT NOT NULL,
       product_id TEXT NULL REFERENCES mst_products(mst_products_id),
       product_name TEXT NOT NULL,
       batch_no TEXT NOT NULL,
@@ -158,8 +158,11 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       waiting_time_minutes INTEGER NULL,
       security_level INTEGER NOT NULL DEFAULT 1,
       notes TEXT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      UNIQUE (sample_name, batch_no, test_type)
     );
+
+    CREATE INDEX IF NOT EXISTS IX_qc_samples_sample_name ON qc_samples(sample_name);
 
     CREATE TABLE IF NOT EXISTS lab_results (
       lab_results_id TEXT PRIMARY KEY,
@@ -178,14 +181,17 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       pdf_original_filename TEXT NOT NULL,
       pdf_storage_path TEXT NOT NULL,
       pdf_size_bytes INTEGER NOT NULL DEFAULT 0,
-      sha256_checksum TEXT NOT NULL,
+      sha256_checksum TEXT NOT NULL UNIQUE,
       match_status TEXT NOT NULL CHECK (match_status IN ('MATCHED', 'UNMATCHED', 'RECONCILED')),
       format_version TEXT NOT NULL DEFAULT 'FORMAT_BARU' CHECK (format_version IN ('FORMAT_BARU', 'ARSIP_LAMA')),
       raw_metadata_json TEXT NULL,
       reconciled_by_id TEXT NULL REFERENCES mst_users(mst_users_id),
       reconciled_at TEXT NULL,
       reconcile_reason TEXT NULL,
-      release_status TEXT NOT NULL DEFAULT 'PENDING_SPV',
+      release_status TEXT NOT NULL DEFAULT 'PENDING_SPV' CHECK (release_status IN ('PENDING_SPV', 'PENDING_PM', 'RELEASED', 'REJECTED', 'OOS', 'SUPERSEDED')),
+      retest_of_lab_result_id TEXT NULL REFERENCES lab_results(lab_results_id),
+      superseded_by_id TEXT NULL REFERENCES lab_results(lab_results_id),
+      test_attempt_no INTEGER NOT NULL DEFAULT 1,
       requested_sample_name TEXT NULL,
       requested_qc_sample_id TEXT NULL,
       rematch_reason TEXT NULL,
@@ -313,6 +319,35 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
     BEGIN
       SELECT RAISE(ABORT, 'CSV ALCOA+ VIOLATION: sys_audit_trails is strictly immutable.');
     END;
+
+    CREATE TRIGGER IF NOT EXISTS TR_lab_results_no_delete
+    BEFORE DELETE ON lab_results
+    BEGIN
+      SELECT RAISE(ABORT, 'CSV ALCOA+ VIOLATION: lab_results records cannot be hard-deleted.');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS TR_qc_samples_no_delete
+    BEFORE DELETE ON qc_samples
+    BEGIN
+      SELECT RAISE(ABORT, 'CSV ALCOA+ VIOLATION: qc_samples records cannot be hard-deleted.');
+    END;
+
+    CREATE TABLE IF NOT EXISTS ingest_error_logs (
+      ingest_error_logs_id TEXT PRIMARY KEY,
+      occurred_at TEXT NOT NULL,
+      source_agent TEXT NOT NULL DEFAULT 'python-watcher-agent',
+      machine_code TEXT NULL,
+      instrument_type TEXT NULL,
+      pdf_original_filename TEXT NOT NULL,
+      sha256_checksum TEXT NULL,
+      error_stage TEXT NOT NULL CHECK (error_stage IN ('PARSER_ERROR', 'HTTP_4XX', 'DUPLICATE_SHA256', 'VALIDATION_ERROR', 'NETWORK_ERROR')),
+      http_status INTEGER NULL,
+      error_message TEXT NOT NULL,
+      failed_file_path TEXT NULL,
+      raw_context_json TEXT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS IX_ingest_error_logs_occurred ON ingest_error_logs(occurred_at DESC);
   `);
 
   const existingRoles = db.prepare('SELECT COUNT(*) AS cnt FROM mst_roles').get() as { cnt: number };

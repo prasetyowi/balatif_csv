@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileCheck2, FileText, Lock, X, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileCheck2, FileText, Lock, X, XCircle } from 'lucide-react';
 import { apiFetch, apiFetchBlobUrl } from '../../lib/api';
 import { formatDateTime } from '../../lib/datetime';
 import { DataTableToolbar } from '../../components/DataTableToolbar';
@@ -17,7 +17,23 @@ const RELEASE_STATUS_OPTIONS = [
   { value: 'PENDING_PM', label: 'PENDING_PM' },
   { value: 'RELEASED', label: 'RELEASED' },
   { value: 'REJECTED', label: 'REJECTED' },
+  { value: 'OOS', label: 'OOS' },
+  { value: 'SUPERSEDED', label: 'SUPERSEDED' },
 ];
+
+interface IngestErrorRow {
+  ingest_error_logs_id: string;
+  occurred_at: string;
+  source_agent: string;
+  machine_code: string | null;
+  instrument_type: string | null;
+  pdf_original_filename: string;
+  sha256_checksum: string | null;
+  error_stage: string;
+  http_status: number | null;
+  error_message: string;
+  failed_file_path: string | null;
+}
 
 interface LabResultRow {
   lab_results_id: string;
@@ -35,7 +51,10 @@ interface LabResultRow {
   pdf_original_filename: string;
   sha256_checksum: string;
   match_status: string;
-  release_status: 'PENDING_SPV' | 'PENDING_PM' | 'RELEASED' | 'REJECTED';
+  release_status: 'PENDING_SPV' | 'PENDING_PM' | 'RELEASED' | 'REJECTED' | 'OOS' | 'SUPERSEDED';
+  retest_of_lab_result_id?: string | null;
+  superseded_by_id?: string | null;
+  test_attempt_no?: number | null;
   reviewed_by_name: string | null;
   reviewed_at: string | null;
   released_by_name: string | null;
@@ -81,7 +100,18 @@ export const LabResultsPage: React.FC = () => {
 
   const [reviewTarget, setReviewTarget] = useState<LabResultRow | null>(null);
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
+  const [rejectType, setRejectType] = useState<'REJECTED' | 'OOS'>('REJECTED');
   const [decisionNote, setDecisionNote] = useState('');
+
+  const [activeTab, setActiveTab] = useState<'results' | 'ingest_errors'>('results');
+  const [errRows, setErrRows] = useState<IngestErrorRow[]>([]);
+  const [totalErrRows, setTotalErrRows] = useState(0);
+  const [errPage, setErrPage] = useState(1);
+  const [errTotalPages, setErrTotalPages] = useState(1);
+  const [errSearch, setErrSearch] = useState('');
+  const [errSortBy, setErrSortBy] = useState('occurred_at');
+  const [errSortDir, setErrSortDir] = useState<'ASC' | 'DESC'>('DESC');
+  const [errLoading, setErrLoading] = useState(false);
 
   const loadResults = async (
     nextPage = page,
@@ -125,8 +155,43 @@ export const LabResultsPage: React.FC = () => {
     }
   };
 
+  const loadIngestErrors = async (
+    nextPage = errPage,
+    overrideSearch?: string,
+    overrideSortBy?: string,
+    overrideSortDir?: 'ASC' | 'DESC'
+  ) => {
+    setErrLoading(true);
+    try {
+      const s = overrideSearch !== undefined ? overrideSearch : errSearch;
+      const sb = overrideSortBy !== undefined ? overrideSortBy : errSortBy;
+      const sd = overrideSortDir !== undefined ? overrideSortDir : errSortDir;
+      const p = new URLSearchParams();
+      p.set('limit', '50');
+      p.set('page', String(nextPage));
+      p.set('sort_by', sb);
+      p.set('sort_dir', sd);
+      if (s.trim()) p.set('search', s.trim());
+      const res = await apiFetch<{
+        data: IngestErrorRow[];
+        total?: number;
+        page?: number;
+        total_pages?: number;
+      }>(`/api/lab/ingest-errors?${p.toString()}`);
+      setErrRows(res.data);
+      setTotalErrRows(Number(res.total ?? res.data.length));
+      setErrPage(Number(res.page ?? nextPage));
+      setErrTotalPages(Number(res.total_pages ?? 1));
+    } catch {
+      // swallow secondary load errors
+    } finally {
+      setErrLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadResults(1);
+    loadIngestErrors(1);
   }, []);
 
   const openPdf = async (r: LabResultRow) => {
@@ -157,13 +222,18 @@ export const LabResultsPage: React.FC = () => {
           : `/api/approvals/${reviewTarget.pending_approval_id}/reject`;
       const res = await apiFetch<any>(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ decision_note: decisionNote }),
+        body: JSON.stringify(
+          decision === 'REJECT'
+            ? { decision_note: decisionNote, reject_type: rejectType }
+            : { decision_note: decisionNote }
+        ),
       });
       setMessage(
         `Status rilis hasil uji '${reviewTarget.sample_name}' diperbarui menjadi ${res.entity_status}.`
       );
       setReviewTarget(null);
       setDecisionNote('');
+      setRejectType('REJECTED');
       window.dispatchEvent(new Event('balatif:refresh-approval-badge'));
       loadResults();
     } catch (err) {
@@ -185,6 +255,32 @@ export const LabResultsPage: React.FC = () => {
             Manager) → RELEASED.
           </p>
         </div>
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm text-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab('results')}
+            className={`px-3.5 py-1.5 rounded-lg font-bold transition-colors ${activeTab === 'results'
+              ? 'bg-blue-700 text-white shadow'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
+          >
+            Hasil Uji Lab ({totalRows})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('ingest_errors');
+              loadIngestErrors(1);
+            }}
+            className={`px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors ${activeTab === 'ingest_errors'
+              ? 'bg-red-700 text-white shadow'
+              : 'text-slate-600 hover:text-slate-900'
+              }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            Log Error Ingest ({totalErrRows})
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -198,286 +294,392 @@ export const LabResultsPage: React.FC = () => {
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-        <DataTableToolbar
-          searchValue={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Ketik Sample Name, Batch, Analis, Instrumen lalu klik Cari..."
-          sortBy={sortBy}
-          onSortByChange={setSortBy}
-          sortOptions={[
-            { value: 'analyzed_at', label: 'Urut: Waktu Analisis' },
-            { value: 'sampled_at', label: 'Urut: sampled_at' },
-            { value: 'started_at', label: 'Urut: started_at' },
-            { value: 'completed_at', label: 'Urut: completed_at' },
-            { value: 'waiting_time_minutes', label: 'Urut: waiting_time_minutes' },
-            { value: 'started_by_name', label: 'Urut: started_by' },
-            { value: 'sample_name', label: 'Urut: Sample Name' },
-            { value: 'machine_code', label: 'Urut: Instrumen' },
-            { value: 'release_status', label: 'Urut: Status Rilis' },
-          ]}
-          sortDir={sortDir}
-          onSortDirChange={setSortDir}
-          extraFilters={
-            <>
-              <div className="w-44">
-                <MultiSelect
-                  values={matchStatuses}
-                  onChange={setMatchStatuses}
-                  options={MATCH_STATUS_OPTIONS}
-                  placeholder="Status Match (Multi)"
-                />
-              </div>
-              <div className="w-44">
-                <MultiSelect
-                  values={releaseStatuses}
-                  onChange={setReleaseStatuses}
-                  options={RELEASE_STATUS_OPTIONS}
-                  placeholder="Status Rilis (Multi)"
-                />
-              </div>
-            </>
-          }
-          hasActiveFilters={matchStatuses.length > 0 || releaseStatuses.length > 0}
-          onSubmit={() => loadResults(1)}
-          onReset={() => {
-            setSearch('');
-            setMatchStatuses([]);
-            setReleaseStatuses([]);
-            setSortBy('analyzed_at');
-            setSortDir('DESC');
-            setPage(1);
-            loadResults(1, '', 'analyzed_at', 'DESC', [], []);
-          }}
-          loading={loading}
-          shownCount={rows.length}
-          totalCount={totalRows}
-          page={page}
-          totalPages={totalPages}
-          onPageChange={(nextPage) => loadResults(nextPage)}
-          limit={50}
-        />
-        <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 uppercase text-slate-600">
-              <th className="py-3 px-3">Sample Name & Batch</th>
-              <th className="py-3 px-3">Instrumen & Analis</th>
-              <th className="py-3 px-3">sampled_at</th>
-              <th className="py-3 px-3">started_at</th>
-              <th className="py-3 px-3">completed_at</th>
-              <th className="py-3 px-3">started_by</th>
-              <th className="py-3 px-3">waiting_time_minutes</th>
-              <th className="py-3 px-3">Status Match & Rilis</th>
-              <th className="py-3 px-3">SHA-256 Checksum</th>
-              <th className="py-3 px-3 text-right">Aksi</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((r) => {
-              const canProcessRelease =
-                Boolean(r.pending_approval_id) &&
-                can('LAB_RESULTS', 'approve') &&
-                (user?.approval_level ?? 0) >= (r.pending_approval_level ?? 99) &&
-                r.pending_submitted_by_id !== user?.mst_users_id;
-
-              return (
-                <tr key={r.lab_results_id} className="hover:bg-slate-50/70 align-top">
-                  <td className="py-3 px-3">
-                    <div className="font-mono font-bold text-slate-900">{r.sample_name}</div>
-                    <div className="text-slate-500">
-                      {r.product_name || '-'} {r.batch_no ? `• Batch ${r.batch_no}` : ''}
-                    </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      Result ID: <span className="font-mono">{r.result_id || '-'}</span>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3">
-                    <div className="font-semibold">
-                      {r.machine_code} ({r.generation_tag})
-                    </div>
-                    {r.detected_instrument_code &&
-                      r.detected_instrument_code !== r.machine_code && (
-                        <div className="text-[10px] font-semibold text-amber-700">
-                          PDF menyebut: {r.detected_instrument_code}
-                        </div>
-                      )}
-                    <div className="text-slate-700">{r.analyst_name}</div>
-                    <div className="tabular-nums text-[11px] text-slate-500">
-                      {formatDateTime(r.analyzed_at)}
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      Vial: {r.vial_no || '-'} | Inj: {r.injection_no || '-'} | Vol:{' '}
-                      {r.injection_volume ?? '-'} µL | Run: {r.run_time_min ?? '-'} mnt
-                    </div>
-                    {r.calibration_status_on_test_date && (
-                      <div className="mt-1">
-                        <span
-                          className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                            r.calibration_status_on_test_date === 'VALID_ON_TEST_DATE'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-red-50 text-red-700 border border-red-200'
-                          }`}
-                        >
-                          Kalibrasi: {r.calibration_status_on_test_date}
-                          {r.calibration_certificate_no ? ` (${r.calibration_certificate_no})` : ''}
-                        </span>
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
-                    {formatDateTime(r.sampled_at)}
-                  </td>
-                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
-                    {formatDateTime(r.started_at)}
-                  </td>
-                  <td className="py-3 px-3 tabular-nums whitespace-nowrap">
-                    {formatDateTime(r.completed_at)}
-                  </td>
-                  <td className="py-3 px-3">
-                    {r.started_by_name || <span className="text-slate-400">-</span>}
-                  </td>
-                  <td className="py-3 px-3 tabular-nums whitespace-nowrap font-medium">
-                    {r.waiting_time_minutes !== null && r.waiting_time_minutes !== undefined
-                      ? `${r.waiting_time_minutes} mnt`
-                      : '-'}
-                  </td>
-                  <td className="py-3 px-3 min-w-[240px]">
-                    <div className="flex items-center flex-wrap gap-1.5 mb-1.5">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide whitespace-nowrap ${
-                          r.match_status === 'MATCHED'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : r.match_status === 'RECONCILED'
-                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                            : 'bg-red-50 text-red-700 border border-red-200'
-                        }`}
-                      >
-                        {r.match_status}
-                      </span>
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide whitespace-nowrap ${
-                          r.release_status === 'RELEASED'
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                            : r.release_status === 'REJECTED'
-                            ? 'bg-red-100 text-red-800 border border-red-200'
-                            : r.release_status === 'PENDING_PM'
-                            ? 'bg-purple-50 text-purple-800 border border-purple-200'
-                            : 'bg-amber-50 text-amber-800 border border-amber-200'
-                        }`}
-                      >
-                        {r.release_status}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1 text-[11px] leading-snug">
-                      {r.match_status === 'UNMATCHED' && r.mismatch_reason && (
-                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
-                          <span className="font-semibold">Alasan Unmatched:</span>{' '}
-                          {r.mismatch_reason}
-                        </div>
-                      )}
-                      {r.reviewed_by_name && (
-                        <div className="text-slate-600">
-                          <span className="text-slate-400">Review:</span>{' '}
-                          <span className="font-medium text-slate-800">{r.reviewed_by_name}</span>
-                          {r.reviewed_at && (
-                            <span className="block text-[10px] text-slate-400 tabular-nums">
-                              {formatDateTime(r.reviewed_at)}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {r.released_by_name && (
-                        <div className="text-emerald-700">
-                          <span className="font-semibold">Release:</span>{' '}
-                          <span className="font-medium">{r.released_by_name}</span>
-                          {r.released_at && (
-                            <span className="block text-[10px] text-emerald-600/80 tabular-nums">
-                              {formatDateTime(r.released_at)}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                      {!r.reviewed_by_name &&
-                        !r.released_by_name &&
-                        !r.rejected_by_name &&
-                        r.release_status === 'PENDING_SPV' && (
-                          <div className="text-[10px] text-amber-700">
-                            Menunggu Review Supervisor
-                          </div>
-                        )}
-                      {r.release_status === 'PENDING_PM' && !r.released_by_name && (
-                        <div className="text-[10px] text-purple-700">
-                          Menunggu Final Release Plant Manager
-                        </div>
-                      )}
-                    </div>
-
-                    {(r.rejected_by_name || r.rejection_note) && (
-                      <div className="mt-1.5 p-2 rounded-lg bg-red-50 border border-red-200 text-[11px] leading-snug space-y-0.5">
-                        {r.rejected_by_name && (
-                          <div className="text-red-800">
-                            <span className="font-semibold">Ditolak oleh:</span>{' '}
-                            {r.rejected_by_name}
-                            {r.rejected_by_role && (
-                              <span className="text-[10px] text-red-600">
-                                {' '}
-                                ({r.rejected_by_role})
-                              </span>
-                            )}
-                            {r.rejected_at && (
-                              <span className="block text-[10px] text-red-500 tabular-nums mt-0.5">
-                                {formatDateTime(r.rejected_at)}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {r.rejection_note && (
-                          <div className="text-red-700 break-words">
-                            <span className="font-semibold">Alasan:</span> {r.rejection_note}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3 px-3 font-mono text-[10px] text-slate-500">
-                    {r.sha256_checksum.slice(0, 18)}...
-                  </td>
-                  <td className="py-3 px-3 text-right space-x-1.5 whitespace-nowrap">
-                    {canProcessRelease && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReviewTarget(r);
-                          setDecision('APPROVE');
-                          setDecisionNote('');
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
-                      >
-                        {r.release_status === 'PENDING_PM' ? 'Final Release' : 'Review Spv'}
-                      </button>
-                    )}
-                    {r.format_version === 'FORMAT_BARU' ? (
-                      <button
-                        type="button"
-                        onClick={() => openPdf(r)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold border border-blue-200"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        Buka PDF
-                      </button>
-                    ) : (
-                      <span className="text-slate-400">Arsip Lama</span>
-                    )}
-                  </td>
+      {activeTab === 'ingest_errors' ? (
+        <div className="bg-white rounded-xl border border-red-200 shadow-sm">
+          <div className="p-3.5 bg-red-50 border-b border-red-200 text-xs text-red-900">
+            <strong>Log Kegagalan Ingest Persisten:</strong> Mencatat PDF gagal parsing, penolakan HTTP
+            4xx (mis. mesin tidak dikenal / checksum gagal), serta penolakan duplikasi SHA-256.
+          </div>
+          <DataTableToolbar
+            searchValue={errSearch}
+            onSearchChange={setErrSearch}
+            searchPlaceholder="Ketik Nama File, Kode Mesin, Tahap Error, Pesan lalu klik Cari..."
+            sortBy={errSortBy}
+            onSortByChange={setErrSortBy}
+            sortOptions={[
+              { value: 'occurred_at', label: 'Urut: Waktu Kejadian' },
+              { value: 'error_stage', label: 'Urut: Tahap Error' },
+              { value: 'pdf_original_filename', label: 'Urut: Nama File' },
+              { value: 'machine_code', label: 'Urut: Kode Mesin' },
+              { value: 'http_status', label: 'Urut: HTTP Status' },
+            ]}
+            sortDir={errSortDir}
+            onSortDirChange={setErrSortDir}
+            onSubmit={() => loadIngestErrors(1)}
+            onReset={() => {
+              setErrSearch('');
+              setErrSortBy('occurred_at');
+              setErrSortDir('DESC');
+              setErrPage(1);
+              loadIngestErrors(1, '', 'occurred_at', 'DESC');
+            }}
+            loading={errLoading}
+            shownCount={errRows.length}
+            totalCount={totalErrRows}
+            page={errPage}
+            totalPages={errTotalPages}
+            onPageChange={(nextPage) => loadIngestErrors(nextPage)}
+            limit={50}
+          />
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 uppercase text-slate-600">
+                  <th className="py-2.5 px-3">Waktu Kejadian</th>
+                  <th className="py-2.5 px-3">Tahap & HTTP</th>
+                  <th className="py-2.5 px-3">File & Mesin</th>
+                  <th className="py-2.5 px-3">SHA-256</th>
+                  <th className="py-2.5 px-3">Pesan Error & Lokasi Failed</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {errRows.map((er) => (
+                  <tr key={er.ingest_error_logs_id} className="hover:bg-slate-50/70 align-top">
+                    <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                      {formatDateTime(er.occurred_at)}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="inline-flex px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold text-[10px]">
+                        {er.error_stage}
+                      </span>
+                      {er.http_status && (
+                        <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                          HTTP {er.http_status}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-semibold text-slate-900">{er.pdf_original_filename}</div>
+                      <div className="text-[11px] text-slate-500">
+                        Mesin: {er.machine_code || '-'} • Instrumen: {er.instrument_type || '-'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-[10px] text-slate-500">
+                      {er.sha256_checksum ? `${er.sha256_checksum.slice(0, 18)}...` : '-'}
+                    </td>
+                    <td className="py-2.5 px-3 max-w-md">
+                      <div className="text-red-800 break-words">{er.error_message}</div>
+                      {er.failed_file_path && (
+                        <div className="text-[10px] font-mono text-slate-500 mt-1 break-all">
+                          Folder Failed: {er.failed_file_path}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {errRows.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-500">
+                      Belum ada catatan kegagalan ingest.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+          <DataTableToolbar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Ketik Sample Name, Batch, Analis, Instrumen lalu klik Cari..."
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            sortOptions={[
+              { value: 'analyzed_at', label: 'Urut: Waktu Analisis' },
+              { value: 'sampled_at', label: 'Urut: sampled_at' },
+              { value: 'started_at', label: 'Urut: started_at' },
+              { value: 'completed_at', label: 'Urut: completed_at' },
+              { value: 'waiting_time_minutes', label: 'Urut: waiting_time_minutes' },
+              { value: 'started_by_name', label: 'Urut: started_by' },
+              { value: 'sample_name', label: 'Urut: Sample Name' },
+              { value: 'machine_code', label: 'Urut: Instrumen' },
+              { value: 'release_status', label: 'Urut: Status Rilis' },
+            ]}
+            sortDir={sortDir}
+            onSortDirChange={setSortDir}
+            extraFilters={
+              <>
+                <div className="w-44">
+                  <MultiSelect
+                    values={matchStatuses}
+                    onChange={setMatchStatuses}
+                    options={MATCH_STATUS_OPTIONS}
+                    placeholder="Status Match (Multi)"
+                  />
+                </div>
+                <div className="w-44">
+                  <MultiSelect
+                    values={releaseStatuses}
+                    onChange={setReleaseStatuses}
+                    options={RELEASE_STATUS_OPTIONS}
+                    placeholder="Status Rilis (Multi)"
+                  />
+                </div>
+              </>
+            }
+            hasActiveFilters={matchStatuses.length > 0 || releaseStatuses.length > 0}
+            onSubmit={() => loadResults(1)}
+            onReset={() => {
+              setSearch('');
+              setMatchStatuses([]);
+              setReleaseStatuses([]);
+              setSortBy('analyzed_at');
+              setSortDir('DESC');
+              setPage(1);
+              loadResults(1, '', 'analyzed_at', 'DESC', [], []);
+            }}
+            loading={loading}
+            shownCount={rows.length}
+            totalCount={totalRows}
+            page={page}
+            totalPages={totalPages}
+            onPageChange={(nextPage) => loadResults(nextPage)}
+            limit={50}
+          />
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 uppercase text-slate-600">
+                  <th className="py-3 px-3">Sample Name & Batch</th>
+                  <th className="py-3 px-3">Instrumen & Analis</th>
+                  <th className="py-3 px-3">sampled_at</th>
+                  <th className="py-3 px-3">started_at</th>
+                  <th className="py-3 px-3">completed_at</th>
+                  <th className="py-3 px-3">started_by</th>
+                  <th className="py-3 px-3">waiting_time_minutes</th>
+                  <th className="py-3 px-3">Status Match & Rilis</th>
+                  <th className="py-3 px-3">SHA-256 Checksum</th>
+                  <th className="py-3 px-3 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map((r) => {
+                  const canProcessRelease =
+                    Boolean(r.pending_approval_id) &&
+                    can('LAB_RESULTS', 'approve') &&
+                    (user?.approval_level ?? 0) >= (r.pending_approval_level ?? 99) &&
+                    (r.pending_submitted_by_id !== user?.mst_users_id ||
+                      (user?.approval_level ?? 0) >= 2);
+
+                  return (
+                    <tr key={r.lab_results_id} className="hover:bg-slate-50/70 align-top">
+                      <td className="py-3 px-3">
+                        <div className="font-mono font-bold text-slate-900">{r.sample_name}</div>
+                        <div className="text-slate-500">
+                          {r.product_name || '-'} {r.batch_no ? `• Batch ${r.batch_no}` : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Result ID: <span className="font-mono">{r.result_id || '-'}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="font-semibold">
+                          {r.machine_code} ({r.generation_tag})
+                        </div>
+                        {r.detected_instrument_code &&
+                          r.detected_instrument_code !== r.machine_code && (
+                            <div className="text-[10px] font-semibold text-amber-700">
+                              PDF menyebut: {r.detected_instrument_code}
+                            </div>
+                          )}
+                        <div className="text-slate-700">{r.analyst_name}</div>
+                        <div className="tabular-nums text-[11px] text-slate-500">
+                          {formatDateTime(r.analyzed_at)}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          Vial: {r.vial_no || '-'} | Inj: {r.injection_no || '-'} | Vol:{' '}
+                          {r.injection_volume ?? '-'} µL | Run: {r.run_time_min ?? '-'} mnt
+                        </div>
+                        {r.calibration_status_on_test_date && (
+                          <div className="mt-1">
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${r.calibration_status_on_test_date === 'VALID_ON_TEST_DATE'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-red-50 text-red-700 border border-red-200'
+                                }`}
+                            >
+                              Kalibrasi: {r.calibration_status_on_test_date}
+                              {r.calibration_certificate_no ? ` (${r.calibration_certificate_no})` : ''}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                        {formatDateTime(r.sampled_at)}
+                      </td>
+                      <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                        {formatDateTime(r.started_at)}
+                      </td>
+                      <td className="py-3 px-3 tabular-nums whitespace-nowrap">
+                        {formatDateTime(r.completed_at)}
+                      </td>
+                      <td className="py-3 px-3">
+                        {r.started_by_name || <span className="text-slate-400">-</span>}
+                      </td>
+                      <td className="py-3 px-3 tabular-nums whitespace-nowrap font-medium">
+                        {r.waiting_time_minutes !== null && r.waiting_time_minutes !== undefined
+                          ? `${r.waiting_time_minutes} mnt`
+                          : '-'}
+                      </td>
+                      <td className="py-3 px-3 min-w-[240px]">
+                        <div className="flex items-center flex-wrap gap-1.5 mb-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold tracking-wide whitespace-nowrap ${r.match_status === 'MATCHED'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : r.match_status === 'RECONCILED'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-red-50 text-red-700 border border-red-200'
+                              }`}
+                          >
+                            {r.match_status}
+                          </span>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide whitespace-nowrap ${r.release_status === 'RELEASED'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : r.release_status === 'REJECTED' || r.release_status === 'OOS'
+                                ? 'bg-red-100 text-red-800 border border-red-200'
+                                : r.release_status === 'SUPERSEDED'
+                                  ? 'bg-slate-100 text-slate-700 border border-slate-300'
+                                  : r.release_status === 'PENDING_PM'
+                                    ? 'bg-purple-50 text-purple-800 border border-purple-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                          >
+                            {r.release_status}
+                          </span>
+                          {(Number(r.test_attempt_no || 1) > 1 || r.retest_of_lab_result_id) && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              Re-test #{r.test_attempt_no || 2}
+                            </span>
+                          )}
+                          {r.superseded_by_id && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                              Ada Re-test
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="space-y-1 text-[11px] leading-snug">
+                          {r.match_status === 'UNMATCHED' && r.mismatch_reason && (
+                            <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-snug">
+                              <span className="font-semibold">Alasan Unmatched:</span>{' '}
+                              {r.mismatch_reason}
+                            </div>
+                          )}
+                          {r.reviewed_by_name && (
+                            <div className="text-slate-600">
+                              <span className="text-slate-400">Review:</span>{' '}
+                              <span className="font-medium text-slate-800">{r.reviewed_by_name}</span>
+                              {r.reviewed_at && (
+                                <span className="block text-[10px] text-slate-400 tabular-nums">
+                                  {formatDateTime(r.reviewed_at)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {r.released_by_name && (
+                            <div className="text-emerald-700">
+                              <span className="font-semibold">Release:</span>{' '}
+                              <span className="font-medium">{r.released_by_name}</span>
+                              {r.released_at && (
+                                <span className="block text-[10px] text-emerald-600/80 tabular-nums">
+                                  {formatDateTime(r.released_at)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {!r.reviewed_by_name &&
+                            !r.released_by_name &&
+                            !r.rejected_by_name &&
+                            r.release_status === 'PENDING_SPV' && (
+                              <div className="text-[10px] text-amber-700">
+                                Menunggu Review Supervisor
+                              </div>
+                            )}
+                          {r.release_status === 'PENDING_PM' && !r.released_by_name && (
+                            <div className="text-[10px] text-purple-700">
+                              Menunggu Final Release Plant Manager
+                            </div>
+                          )}
+                        </div>
+
+                        {(r.rejected_by_name || r.rejection_note) && (
+                          <div className="mt-1.5 p-2 rounded-lg bg-red-50 border border-red-200 text-[11px] leading-snug space-y-0.5">
+                            {r.rejected_by_name && (
+                              <div className="text-red-800">
+                                <span className="font-semibold">Ditolak oleh:</span>{' '}
+                                {r.rejected_by_name}
+                                {r.rejected_by_role && (
+                                  <span className="text-[10px] text-red-600">
+                                    {' '}
+                                    ({r.rejected_by_role})
+                                  </span>
+                                )}
+                                {r.rejected_at && (
+                                  <span className="block text-[10px] text-red-500 tabular-nums mt-0.5">
+                                    {formatDateTime(r.rejected_at)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {r.rejection_note && (
+                              <div className="text-red-700 break-words">
+                                <span className="font-semibold">Alasan:</span> {r.rejection_note}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[10px] text-slate-500">
+                        {r.sha256_checksum.slice(0, 18)}...
+                      </td>
+                      <td className="py-3 px-3 text-right space-x-1.5 whitespace-nowrap">
+                        {canProcessRelease && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewTarget(r);
+                              setDecision('APPROVE');
+                              setDecisionNote('');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
+                          >
+                            {r.release_status === 'PENDING_PM' ? 'Final Release' : 'Review Spv'}
+                          </button>
+                        )}
+                        {r.format_version === 'FORMAT_BARU' ? (
+                          <button
+                            type="button"
+                            onClick={() => openPdf(r)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold border border-blue-200"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            Buka PDF
+                          </button>
+                        ) : (
+                          <span className="text-slate-400">Arsip Lama</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {reviewTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
@@ -495,26 +697,53 @@ export const LabResultsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setDecision('APPROVE')}
-                className={`flex-1 py-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 ${
-                  decision === 'APPROVE'
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white text-slate-700 border-slate-300'
-                }`}
+                className={`flex-1 py-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 ${decision === 'APPROVE'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-white text-slate-700 border-slate-300'
+                  }`}
               >
                 <CheckCircle2 className="w-4 h-4" /> Setujui / Release
               </button>
               <button
                 type="button"
                 onClick={() => setDecision('REJECT')}
-                className={`flex-1 py-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 ${
-                  decision === 'REJECT'
-                    ? 'bg-red-600 text-white border-red-600'
-                    : 'bg-white text-slate-700 border-slate-300'
-                }`}
+                className={`flex-1 py-2 rounded-lg text-xs font-bold border flex items-center justify-center gap-1 ${decision === 'REJECT'
+                  ? 'bg-red-600 text-white border-red-600'
+                  : 'bg-white text-slate-700 border-slate-300'
+                  }`}
               >
-                <XCircle className="w-4 h-4" /> Tolak (Reject)
+                <XCircle className="w-4 h-4" /> Tolak (Reject / OOS)
               </button>
             </div>
+            {decision === 'REJECT' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kategori Penolakan *
+                </label>
+                <div className="flex gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setRejectType('REJECTED')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg border font-semibold ${rejectType === 'REJECTED'
+                      ? 'bg-red-50 border-red-500 text-red-800'
+                      : 'bg-white border-slate-300 text-slate-600'
+                      }`}
+                  >
+                    REJECTED (Review/Admin)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRejectType('OOS')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg border font-semibold ${rejectType === 'OOS'
+                      ? 'bg-red-50 border-red-500 text-red-800'
+                      : 'bg-white border-slate-300 text-slate-600'
+                      }`}
+                  >
+                    OOS (Out of Spec → Re-test)
+                  </button>
+                </div>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Catatan Keputusan (decision_note) {decision === 'REJECT' ? '*' : '(Opsional)'}

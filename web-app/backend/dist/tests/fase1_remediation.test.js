@@ -243,6 +243,181 @@ async function run() {
         (0, assert_1.default)(bpomMulti.data.data.length >= 1);
         (0, assert_1.default)(bpomMulti.data.data.every((r) => ['MATCHED', 'RECONCILED'].includes(r.match_status) &&
             ['PENDING_SPV', 'RELEASED'].includes(r.release_status)));
+        // 9. Duplicate SHA-256 returns 409 and records in ingest_error_logs
+        const dupShaRes = await reqJson(baseUrl, 'POST', '/api/lab/ingest', {
+            sample_name: 'PCT-F1-001',
+            machine_code: 'HPLC-03',
+            analyst_name: labAuth.user.full_name,
+            pdf_base64: dummyPdf.toString('base64'),
+            pdf_original_filename: 'PCT-F1-001_DUP.pdf',
+        }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
+        assert_1.default.strictEqual(dupShaRes.status, 409);
+        assert_1.default.strictEqual(dupShaRes.data.code, 'DUPLICATE_SHA256');
+        // 10. Multi-batch qc_samples: same sample_name with different batch_no allowed, exact same combo rejected 409
+        const multiBatch1 = await reqJson(baseUrl, 'POST', '/api/qc/samples', {
+            sample_name: 'MULTI-SMP-01',
+            product_name: 'Paracetamol 500 mg Tablet',
+            batch_no: 'BATCH-A1',
+            shift: 'SHIFT_1',
+            volume_ml: 20,
+            test_type: 'RUTIN',
+            priority: 'NORMAL',
+        }, { Authorization: `Bearer ${qcAuth.token}` });
+        assert_1.default.strictEqual(multiBatch1.status, 201);
+        const multiBatch2 = await reqJson(baseUrl, 'POST', '/api/qc/samples', {
+            sample_name: 'MULTI-SMP-01',
+            product_name: 'Paracetamol 500 mg Tablet',
+            batch_no: 'BATCH-A2',
+            shift: 'SHIFT_1',
+            volume_ml: 20,
+            test_type: 'RUTIN',
+            priority: 'NORMAL',
+        }, { Authorization: `Bearer ${qcAuth.token}` });
+        assert_1.default.strictEqual(multiBatch2.status, 201);
+        const multiBatchDup = await reqJson(baseUrl, 'POST', '/api/qc/samples', {
+            sample_name: 'MULTI-SMP-01',
+            product_name: 'Paracetamol 500 mg Tablet',
+            batch_no: 'BATCH-A1',
+            shift: 'SHIFT_1',
+            volume_ml: 20,
+            test_type: 'RUTIN',
+            priority: 'NORMAL',
+        }, { Authorization: `Bearer ${qcAuth.token}` });
+        assert_1.default.strictEqual(multiBatchDup.status, 409);
+        // 11. OOS rejection + Re-test chain + Multi-instrument without duplicating buffer rows
+        const oosQc = await reqJson(baseUrl, 'POST', '/api/qc/samples', {
+            sample_name: 'OOS-CHAIN-01',
+            product_name: 'Paracetamol 500 mg Tablet',
+            batch_no: 'B261207OOS',
+            shift: 'SHIFT_1',
+            volume_ml: 30,
+            test_type: 'RUTIN',
+            priority: 'URGENT',
+        }, { Authorization: `Bearer ${qcAuth.token}` });
+        assert_1.default.strictEqual(oosQc.status, 201);
+        const pdfAttempt1 = Buffer.from('%PDF-1.4 OOS-ATTEMPT-1');
+        const ing1 = await reqJson(baseUrl, 'POST', '/api/lab/ingest', {
+            sample_name: 'OOS-CHAIN-01',
+            machine_code: 'HPLC-03',
+            analyst_name: labAuth.user.full_name,
+            pdf_base64: pdfAttempt1.toString('base64'),
+            pdf_original_filename: 'HPLC-03_OOS1.pdf',
+        }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
+        assert_1.default.strictEqual(ing1.status, 201);
+        assert_1.default.strictEqual(ing1.data.test_attempt_no, 1);
+        const inboxForOos = await reqJson(baseUrl, 'GET', '/api/approvals/inbox', undefined, {
+            Authorization: `Bearer ${spvAuth.token}`,
+        });
+        const oosApp = inboxForOos.data.items.find((x) => x.entity_id === ing1.data.lab_results_id);
+        (0, assert_1.default)(oosApp);
+        const rejectOos = await reqJson(baseUrl, 'POST', `/api/approvals/${oosApp.trx_approvals_id}/reject`, { decision_note: 'Assay 88.5% di bawah batas spesifikasi 95-105%', reject_type: 'OOS' }, { Authorization: `Bearer ${spvAuth.token}` });
+        assert_1.default.strictEqual(rejectOos.status, 200);
+        assert_1.default.strictEqual(rejectOos.data.entity_status, 'OOS');
+        const pdfAttempt2 = Buffer.from('%PDF-1.4 OOS-ATTEMPT-2-RETEST');
+        const ing2 = await reqJson(baseUrl, 'POST', '/api/lab/ingest', {
+            sample_name: 'OOS-CHAIN-01',
+            machine_code: 'HPLC-03',
+            analyst_name: labAuth.user.full_name,
+            pdf_base64: pdfAttempt2.toString('base64'),
+            pdf_original_filename: 'HPLC-03_OOS2_RETEST.pdf',
+        }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
+        assert_1.default.strictEqual(ing2.status, 201);
+        assert_1.default.strictEqual(ing2.data.test_attempt_no, 2);
+        assert_1.default.strictEqual(ing2.data.retest_of_lab_result_id, ing1.data.lab_results_id);
+        assert_1.default.strictEqual(ing2.data.match_status, 'MATCHED');
+        // Second machine (POL-01) for same ANALYZED sample stays MATCHED
+        const pdfSecondInst = Buffer.from('%PDF-1.4 SECOND-INSTRUMENT-POL01');
+        const ing3 = await reqJson(baseUrl, 'POST', '/api/lab/ingest', {
+            sample_name: 'OOS-CHAIN-01',
+            machine_code: 'POL-01',
+            analyst_name: labAuth.user.full_name,
+            pdf_base64: pdfSecondInst.toString('base64'),
+            pdf_original_filename: 'POL-01_OOS_CHAIN.pdf',
+        }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
+        assert_1.default.strictEqual(ing3.status, 201);
+        assert_1.default.strictEqual(ing3.data.match_status, 'MATCHED');
+        // Buffer query returns only 1 row for OOS-CHAIN-01 even with 3 lab_results
+        const qcSearchOos = await reqJson(baseUrl, 'GET', '/api/qc/samples?search=OOS-CHAIN-01', undefined, { Authorization: `Bearer ${qcAuth.token}` });
+        assert_1.default.strictEqual(qcSearchOos.status, 200);
+        assert_1.default.strictEqual(qcSearchOos.data.data.length, 1);
+        assert_1.default.strictEqual(qcSearchOos.data.data[0].lab_results_count, 3);
+        // Check attempt 1 superseded_by_id points to attempt 2
+        const labOosList = await reqJson(baseUrl, 'GET', '/api/lab/results?search=OOS-CHAIN-01&release_status=OOS,PENDING_SPV', undefined, { Authorization: `Bearer ${spvAuth.token}` });
+        const att1Row = labOosList.data.data.find((x) => x.lab_results_id === ing1.data.lab_results_id);
+        assert_1.default.strictEqual(att1Row.release_status, 'OOS');
+        assert_1.default.strictEqual(att1Row.superseded_by_id, ing2.data.lab_results_id);
+        // 12. Ingest error logs + DB anti-hard-delete trigger check
+        const parserErrRes = await reqJson(baseUrl, 'POST', '/api/lab/ingest-errors', {
+            machine_code: 'HPLC-03',
+            instrument_type: 'HPLC',
+            pdf_original_filename: 'HPLC-03_CORRUPT.pdf',
+            error_stage: 'PARSER_ERROR',
+            error_message: 'EOF marker not found',
+            failed_file_path: '/watch_folders/HPLC/2026/12/failed/HPLC-03_CORRUPT.pdf',
+        }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
+        assert_1.default.strictEqual(parserErrRes.status, 201);
+        const errLogs = await reqJson(baseUrl, 'GET', '/api/lab/ingest-errors', undefined, {
+            Authorization: `Bearer ${spvAuth.token}`,
+        });
+        assert_1.default.strictEqual(errLogs.status, 200);
+        (0, assert_1.default)(errLogs.data.data.some((e) => e.error_stage === 'DUPLICATE_SHA256'));
+        (0, assert_1.default)(errLogs.data.data.some((e) => e.error_stage === 'PARSER_ERROR'));
+        const rawDb = await (0, database_1.getDb)();
+        let deleteBlocked = false;
+        try {
+            await rawDb.execute(`DELETE FROM lab_results WHERE lab_results_id = @id`, {
+                id: ing1.data.lab_results_id,
+            });
+        }
+        catch (e) {
+            deleteBlocked = String(e.message).includes('CSV ALCOA+ VIOLATION');
+        }
+        (0, assert_1.default)(deleteBlocked, 'Expected DB trigger to block DELETE FROM lab_results');
+        let qcDeleteBlocked = false;
+        try {
+            await rawDb.execute(`DELETE FROM qc_samples WHERE qc_samples_id = @id`, {
+                id: oosQc.data.qc_samples_id,
+            });
+        }
+        catch (e) {
+            qcDeleteBlocked = String(e.message).includes('CSV ALCOA+ VIOLATION');
+        }
+        (0, assert_1.default)(qcDeleteBlocked, 'Expected DB trigger to block DELETE FROM qc_samples');
+        // 13. Top-level (approval_level = 2, Plant Manager) self-approval on LAB_CALIBRATION & LAB_RESULT_RELEASE with Audit Trail tracking
+        const mgrAuth = await login(baseUrl, 'ratna.mgr');
+        const calByMgr = await reqJson(baseUrl, 'POST', '/api/calibrations', {
+            machine_id: hplc03.mst_machines_id,
+            qualification_type: 'KALIBRASI_BERKALA',
+            last_qualification_date: '2026-12-01',
+            next_qualification_date: '2027-12-01',
+            engineer_name: 'Ir. Andi',
+            vendor_name: 'PT Kalibrasi',
+            certificate_no: 'CAL-MGR-SELF-01',
+        }, { Authorization: `Bearer ${mgrAuth.token}` });
+        assert_1.default.strictEqual(calByMgr.status, 201);
+        const mgrCalStep1 = await reqJson(baseUrl, 'POST', `/api/calibrations/${calByMgr.data.lab_calibrations_id}/approve`, { decision: 'APPROVE', decision_note: 'Review step 1 oleh PM' }, { Authorization: `Bearer ${mgrAuth.token}` });
+        assert_1.default.strictEqual(mgrCalStep1.status, 200);
+        assert_1.default.strictEqual(mgrCalStep1.data.approval_status, 'PENDING_PM');
+        const mgrCalStep2 = await reqJson(baseUrl, 'POST', `/api/calibrations/${calByMgr.data.lab_calibrations_id}/approve`, { decision: 'APPROVE', decision_note: 'Final approval kalibrasi oleh PM' }, { Authorization: `Bearer ${mgrAuth.token}` });
+        assert_1.default.strictEqual(mgrCalStep2.status, 200);
+        assert_1.default.strictEqual(mgrCalStep2.data.approval_status, 'APPROVED');
+        // Verify self-approval is explicitly tracked in sys_audit_trails
+        const auditMgr = await reqJson(baseUrl, 'GET', '/api/trails?module=LAB_CALIBRATIONS&limit=50', undefined, { Authorization: `Bearer ${mgrAuth.token}` });
+        (0, assert_1.default)(auditMgr.data.data.some((t) => t.entity_id === calByMgr.data.lab_calibrations_id &&
+            String(t.notes || '').includes('[Self-Approval Level Tertinggi]')), 'Expected [Self-Approval Level Tertinggi] in sys_audit_trails');
+        // Level 1 Supervisor still cannot self-approve own calibration
+        const calBySpv = await reqJson(baseUrl, 'POST', '/api/calibrations', {
+            machine_id: hplc03.mst_machines_id,
+            qualification_type: 'KALIBRASI_BERKALA',
+            last_qualification_date: '2026-12-01',
+            next_qualification_date: '2027-12-01',
+            engineer_name: 'Ir. Andi',
+            vendor_name: 'PT Kalibrasi',
+            certificate_no: 'CAL-SPV-SELF-02',
+        }, { Authorization: `Bearer ${spvAuth.token}` });
+        assert_1.default.strictEqual(calBySpv.status, 201);
+        const spvSelfTry = await reqJson(baseUrl, 'POST', `/api/calibrations/${calBySpv.data.lab_calibrations_id}/approve`, { decision: 'APPROVE', decision_note: 'Coba approve sendiri' }, { Authorization: `Bearer ${spvAuth.token}` });
+        assert_1.default.strictEqual(spvSelfTry.status, 403);
         console.log('FASE 1 REMEDIATION TESTS PASSED');
     }
     finally {

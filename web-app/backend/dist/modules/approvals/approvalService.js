@@ -1,9 +1,19 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ApprovalService = exports.ApprovalError = void 0;
+exports.canSelfApprove = canSelfApprove;
 const database_1 = require("../../config/database");
 const time_1 = require("../../utils/time");
 const auditService_1 = require("../trails/auditService");
+const TOP_APPROVAL_LEVEL = 2;
+const SELF_APPROVAL_ELIGIBLE_ENTITIES = new Set([
+    'LAB_CALIBRATION',
+    'LAB_RESULT_RELEASE',
+]);
+function canSelfApprove(actorApprovalLevel, entityType) {
+    return (actorApprovalLevel >= TOP_APPROVAL_LEVEL &&
+        SELF_APPROVAL_ELIGIBLE_ENTITIES.has(entityType));
+}
 class ApprovalError extends Error {
     statusCode;
     constructor(statusCode, message) {
@@ -42,11 +52,14 @@ class ApprovalService {
         if (user.approval_level < 1)
             return 0;
         const db = await (0, database_1.getDb)();
+        const selfRuleSql = user.approval_level >= TOP_APPROVAL_LEVEL
+            ? `(a.submitted_by_id IS NULL OR a.submitted_by_id <> @uid OR a.entity_type IN ('LAB_CALIBRATION', 'LAB_RESULT_RELEASE'))`
+            : `(a.submitted_by_id IS NULL OR a.submitted_by_id <> @uid)`;
         const row = await db.queryOne(`SELECT COUNT(*) AS total
        FROM trx_approvals a
        WHERE a.status = 'PENDING'
          AND a.required_approval_level = @userLevel
-         AND (a.submitted_by_id IS NULL OR a.submitted_by_id <> @uid)`, { userLevel: user.approval_level, uid: user.mst_users_id });
+         AND ${selfRuleSql}`, { userLevel: user.approval_level, uid: user.mst_users_id });
         return Number(row?.total ?? 0);
     }
     /**
@@ -265,6 +278,7 @@ class ApprovalService {
                     : null;
             const isSelfSubmitted = Boolean(row.submitted_by_id) &&
                 String(row.submitted_by_id).toLowerCase() === user.mst_users_id.toLowerCase();
+            const canAct = !isSelfSubmitted || canSelfApprove(user.approval_level, row.entity_type);
             return {
                 trx_approvals_id: row.trx_approvals_id,
                 entity_type: row.entity_type,
@@ -279,7 +293,7 @@ class ApprovalService {
                 comment: row.comment,
                 created_at: row.created_at,
                 is_self_submitted: isSelfSubmitted,
-                can_act: !isSelfSubmitted,
+                can_act: canAct,
                 sampled_at: row.qc_sampled_at || null,
                 started_at: row.qc_started_at || null,
                 completed_at: row.qc_completed_at || null,
@@ -349,7 +363,7 @@ class ApprovalService {
      *  - entity state machine transitions & next-step creation
      *  - immutable audit trail entry
      */
-    static async processDecision(approvalId, decision, decisionNote, actor, ipAddress) {
+    static async processDecision(approvalId, decision, decisionNote, actor, ipAddress, rejectOutcome = 'REJECTED') {
         const cleanNote = decisionNote.trim();
         if (decision === 'REJECT' && cleanNote.length < 3) {
             throw new ApprovalError(400, 'Catatan alasan penolakan (decision_note) wajib diisi');
@@ -366,10 +380,18 @@ class ApprovalService {
             if (actor.approval_level < reqLevel) {
                 throw new ApprovalError(403, `Otoritas tidak mencukupi: membutuhkan Approval Level ${reqLevel}, akun Anda Level ${actor.approval_level}`);
             }
-            if (approval.submitted_by_id &&
-                String(approval.submitted_by_id).toLowerCase() === actor.mst_users_id.toLowerCase()) {
+            const isSelfSubmitted = Boolean(approval.submitted_by_id) &&
+                String(approval.submitted_by_id).toLowerCase() === actor.mst_users_id.toLowerCase();
+            const isTopLevelSelfApproval = isSelfSubmitted && canSelfApprove(actor.approval_level, String(approval.entity_type));
+            if (isSelfSubmitted && !isTopLevelSelfApproval) {
                 throw new ApprovalError(403, 'Pelanggaran ALCOA+ (Anti Self-Approval): Anda dilarang menyetujui atau menolak pengajuan Anda sendiri');
             }
+            const auditSelfTrack = isTopLevelSelfApproval
+                ? { self_approved_by_top_level: true, submitted_by_id: approval.submitted_by_id }
+                : {};
+            const trackedNote = isTopLevelSelfApproval
+                ? `[Self-Approval Level Tertinggi] ${cleanNote || (decision === 'APPROVE' ? 'Disetujui' : 'Ditolak')}`
+                : cleanNote;
             const now = (0, time_1.formatWibTimestamp)();
             const stepStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
             await tx.execute(`UPDATE trx_approvals
@@ -396,8 +418,8 @@ class ApprovalService {
                 if (!lr)
                     throw new ApprovalError(404, 'Hasil uji lab tidak ditemukan');
                 if (decision === 'REJECT') {
-                    nextEntityStatus = 'REJECTED';
-                    await tx.execute(`UPDATE lab_results SET release_status = 'REJECTED', rejection_note = @note WHERE lab_results_id = @id`, { id: entityId, note: cleanNote });
+                    nextEntityStatus = rejectOutcome === 'OOS' ? 'OOS' : 'REJECTED';
+                    await tx.execute(`UPDATE lab_results SET release_status = @relStatus, rejection_note = @note WHERE lab_results_id = @id`, { id: entityId, relStatus: nextEntityStatus, note: cleanNote });
                 }
                 else if (Number(approval.step_order) === 1) {
                     nextEntityStatus = 'PENDING_PM';
@@ -433,8 +455,8 @@ class ApprovalService {
                     entity_type: 'lab_results',
                     entity_id: entityId,
                     old_values: { release_status: lr.release_status },
-                    new_values: { release_status: nextEntityStatus },
-                    notes: cleanNote,
+                    new_values: { release_status: nextEntityStatus, ...auditSelfTrack },
+                    notes: trackedNote,
                 }, tx);
             }
             else if (entityType === 'LAB_RESULT_REMATCH') {
@@ -619,8 +641,8 @@ class ApprovalService {
                     entity_type: 'lab_calibrations',
                     entity_id: entityId,
                     old_values: { approval_status: cal.approval_status },
-                    new_values: { approval_status: nextEntityStatus },
-                    notes: cleanNote,
+                    new_values: { approval_status: nextEntityStatus, ...auditSelfTrack },
+                    notes: trackedNote,
                 }, tx);
             }
             else if (entityType === 'MST_PRODUCT') {

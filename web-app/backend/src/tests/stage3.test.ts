@@ -146,6 +146,9 @@ async function run() {
     );
     assert.strictEqual(s2.status, 201);
 
+    const dummyPdf2 = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Unmatched 1 >>\nendobj\n%%EOF\n');
+    const sha256Unmatched = crypto.createHash('sha256').update(dummyPdf2).digest('hex');
+
     const ingestUnmatched = await reqJson(
       baseUrl,
       'POST',
@@ -156,8 +159,8 @@ async function run() {
         analyst_name: 'Siti Rahmawati, S.Si.',
         analyzed_at: '2026-12-05 18:20:00.000',
         pdf_original_filename: 'AMX_TYPO.pdf',
-        pdf_base64: dummyPdf.toString('base64'),
-        sha256_checksum: sha256,
+        pdf_base64: dummyPdf2.toString('base64'),
+        sha256_checksum: sha256Unmatched,
       },
       { 'X-Agent-Api-Key': env.agentApiKey }
     );

@@ -111,14 +111,16 @@ async function run() {
             test_type: 'STABILITAS',
         }, { Authorization: `Bearer ${qcToken}` });
         assert_1.default.strictEqual(s2.status, 201);
+        const dummyPdf2 = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Unmatched 1 >>\nendobj\n%%EOF\n');
+        const sha256Unmatched = crypto_1.default.createHash('sha256').update(dummyPdf2).digest('hex');
         const ingestUnmatched = await reqJson(baseUrl, 'POST', '/api/lab/ingest', {
             sample_name: 'AMX-B261202-TYPO',
             machine_code: 'HPLC-03',
             analyst_name: 'Siti Rahmawati, S.Si.',
             analyzed_at: '2026-12-05 18:20:00.000',
             pdf_original_filename: 'AMX_TYPO.pdf',
-            pdf_base64: dummyPdf.toString('base64'),
-            sha256_checksum: sha256,
+            pdf_base64: dummyPdf2.toString('base64'),
+            sha256_checksum: sha256Unmatched,
         }, { 'X-Agent-Api-Key': env_1.env.agentApiKey });
         assert_1.default.strictEqual(ingestUnmatched.status, 201);
         assert_1.default.strictEqual(ingestUnmatched.data.match_status, 'UNMATCHED');

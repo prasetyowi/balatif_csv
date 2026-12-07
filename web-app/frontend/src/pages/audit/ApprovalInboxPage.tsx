@@ -58,6 +58,7 @@ export const ApprovalInboxPage: React.FC = () => {
   const [message, setMessage] = useState('');
   const [activeItem, setActiveItem] = useState<InboxItem | null>(null);
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
+  const [rejectType, setRejectType] = useState<'REJECTED' | 'OOS'>('REJECTED');
   const [decisionNote, setDecisionNote] = useState('');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfTitle, setPdfTitle] = useState('');
@@ -169,13 +170,18 @@ export const ApprovalInboxPage: React.FC = () => {
           : `/api/approvals/${activeItem.trx_approvals_id}/reject`;
       const res = await apiFetch<any>(endpoint, {
         method: 'POST',
-        body: JSON.stringify({ decision_note: decisionNote }),
+        body: JSON.stringify(
+          decision === 'REJECT' && activeItem.entity_type === 'LAB_RESULT_RELEASE'
+            ? { decision_note: decisionNote, reject_type: rejectType }
+            : { decision_note: decisionNote }
+        ),
       });
       setMessage(
         `${ENTITY_LABELS[activeItem.entity_type] || activeItem.entity_type} berhasil diproses (${res.entity_status}).`
       );
       setActiveItem(null);
       setDecisionNote('');
+      setRejectType('REJECTED');
       window.dispatchEvent(new Event('balatif:refresh-approval-badge'));
       loadInbox(pageItems);
       loadHistory(1);
@@ -394,7 +400,7 @@ export const ApprovalInboxPage: React.FC = () => {
                     </div>
                   </td>
                   <td className="py-3 px-3 text-right whitespace-nowrap">
-                    {item.is_self_submitted ? (
+                    {!item.can_act ? (
                       <span
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 text-slate-500 font-semibold"
                         title="Anti Self-Approval: Tidak dapat menyetujui pengajuan sendiri"
@@ -403,17 +409,27 @@ export const ApprovalInboxPage: React.FC = () => {
                         Pengajuan Sendiri
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveItem(item);
-                          setDecision('APPROVE');
-                          setDecisionNote('');
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
-                      >
-                        Proses Approval
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {item.is_self_submitted && (
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-semibold"
+                            title="Pengajuan sendiri — diizinkan khusus Level Tertinggi dan tercatat di Audit Trail"
+                          >
+                            Pengajuan Sendiri
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveItem(item);
+                            setDecision('APPROVE');
+                            setDecisionNote('');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
+                        >
+                          Proses Approval
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -547,6 +563,37 @@ export const ApprovalInboxPage: React.FC = () => {
                 <XCircle className="w-4 h-4" /> Tolak (Reject)
               </button>
             </div>
+            {decision === 'REJECT' && activeItem.entity_type === 'LAB_RESULT_RELEASE' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Kategori Penolakan *
+                </label>
+                <div className="flex gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setRejectType('REJECTED')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg border font-semibold ${
+                      rejectType === 'REJECTED'
+                        ? 'bg-red-50 border-red-500 text-red-800'
+                        : 'bg-white border-slate-300 text-slate-600'
+                    }`}
+                  >
+                    REJECTED (Review/Admin)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRejectType('OOS')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg border font-semibold ${
+                      rejectType === 'OOS'
+                        ? 'bg-red-50 border-red-500 text-red-800'
+                        : 'bg-white border-slate-300 text-slate-600'
+                    }`}
+                  >
+                    OOS (Out of Spec → Re-test)
+                  </button>
+                </div>
+              </div>
+            )}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Catatan Keputusan (decision_note){' '}

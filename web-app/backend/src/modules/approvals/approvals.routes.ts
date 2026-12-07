@@ -13,6 +13,7 @@ const approveBodySchema = z.object({
 
 const rejectBodySchema = z.object({
   decision_note: z.string().min(3).max(1000),
+  reject_type: z.enum(['REJECTED', 'OOS']).optional().default('REJECTED'),
 });
 
 router.get(
@@ -116,7 +117,8 @@ router.post(
         'REJECT',
         parsed.data.decision_note,
         req.user!,
-        req.clientIp || '127.0.0.1'
+        req.clientIp || '127.0.0.1',
+        parsed.data.reject_type
       );
       res.json({ ok: true, ...result });
     } catch (err) {

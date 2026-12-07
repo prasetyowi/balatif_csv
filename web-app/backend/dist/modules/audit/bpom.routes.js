@@ -8,7 +8,14 @@ const time_1 = require("../../utils/time");
 const calibrations_routes_1 = require("../calibrations/calibrations.routes");
 const lab_routes_1 = require("../lab/lab.routes");
 const VALID_MATCH_STATUSES = new Set(['MATCHED', 'UNMATCHED', 'RECONCILED']);
-const VALID_RELEASE_STATUSES = new Set(['PENDING_SPV', 'PENDING_PM', 'RELEASED', 'REJECTED']);
+const VALID_RELEASE_STATUSES = new Set([
+    'PENDING_SPV',
+    'PENDING_PM',
+    'RELEASED',
+    'REJECTED',
+    'OOS',
+    'SUPERSEDED',
+]);
 const router = (0, express_1.Router)();
 router.get('/bpom-search', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('BPOM_AUDIT_SEARCH', 'view'), async (req, res) => {
     try {
@@ -89,6 +96,7 @@ router.get('/bpom-search', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)
                     lr.analyst_name, lr.analyzed_at, lr.vial_no, lr.injection_no,
                     lr.injection_volume, lr.run_time_min, lr.pdf_original_filename,
                     lr.sha256_checksum, lr.match_status, lr.release_status,
+                    lr.retest_of_lab_result_id, lr.superseded_by_id, lr.test_attempt_no,
                     lr.reviewed_at, lr.released_at, lr.rejection_note,
                     rev.full_name AS reviewed_by_name, rev.username AS reviewed_by_username,
                     rel.full_name AS released_by_name, rel.username AS released_by_username,
@@ -139,6 +147,9 @@ router.get('/bpom-search', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)
                 format_version: r.format_version,
                 match_status: r.match_status,
                 release_status: r.release_status,
+                retest_of_lab_result_id: r.retest_of_lab_result_id || null,
+                superseded_by_id: r.superseded_by_id || null,
+                test_attempt_no: Number(r.test_attempt_no || 1),
                 approval_signoff: {
                     release_status: r.release_status,
                     reviewed_by_name: r.reviewed_by_name || null,

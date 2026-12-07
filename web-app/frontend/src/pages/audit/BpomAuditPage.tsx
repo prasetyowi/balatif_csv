@@ -25,6 +25,8 @@ const RELEASE_STATUS_OPTIONS = [
   { value: 'PENDING_PM', label: 'PENDING_PM' },
   { value: 'RELEASED', label: 'RELEASED' },
   { value: 'REJECTED', label: 'REJECTED' },
+  { value: 'OOS', label: 'OOS' },
+  { value: 'SUPERSEDED', label: 'SUPERSEDED' },
 ];
 import { SearchableSelect } from '../../components/SearchableSelect';
 
@@ -34,6 +36,9 @@ interface BpomRecord {
   format_version: 'FORMAT_BARU' | 'ARSIP_LAMA';
   match_status: string;
   release_status?: string;
+  retest_of_lab_result_id?: string | null;
+  superseded_by_id?: string | null;
+  test_attempt_no?: number;
   approval_signoff?: {
     release_status: string;
     reviewed_by_name: string | null;
@@ -487,12 +492,18 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
                     className={`px-2 py-0.5 rounded-full font-semibold ${
                       rec.approval_signoff.release_status === 'RELEASED'
                         ? 'bg-emerald-500/30 text-emerald-100'
-                        : rec.approval_signoff.release_status === 'REJECTED'
+                        : rec.approval_signoff.release_status === 'REJECTED' ||
+                          rec.approval_signoff.release_status === 'OOS'
                         ? 'bg-red-500/30 text-red-100'
                         : 'bg-amber-500/30 text-amber-100'
                     }`}
                   >
                     Rilis: {rec.approval_signoff.release_status}
+                  </span>
+                )}
+                {(rec.test_attempt_no || 1) > 1 && (
+                  <span className="px-2 py-0.5 rounded-full font-semibold bg-indigo-500/30 text-indigo-100">
+                    Re-test #{rec.test_attempt_no}
                   </span>
                 )}
               </div>

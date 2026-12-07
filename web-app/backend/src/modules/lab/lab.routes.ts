@@ -19,7 +19,48 @@ import {
 } from './matchDiagnostics';
 
 const VALID_MATCH_STATUSES = new Set(['MATCHED', 'UNMATCHED', 'RECONCILED']);
-const VALID_RELEASE_STATUSES = new Set(['PENDING_SPV', 'PENDING_PM', 'RELEASED', 'REJECTED']);
+const VALID_RELEASE_STATUSES = new Set([
+  'PENDING_SPV',
+  'PENDING_PM',
+  'RELEASED',
+  'REJECTED',
+  'OOS',
+  'SUPERSEDED',
+]);
+
+async function recordIngestError(
+  db: Awaited<ReturnType<typeof getDb>>,
+  entry: {
+    source_agent?: string;
+    machine_code?: string | null;
+    instrument_type?: string | null;
+    pdf_original_filename: string;
+    sha256_checksum?: string | null;
+    error_stage: 'PARSER_ERROR' | 'HTTP_4XX' | 'DUPLICATE_SHA256' | 'VALIDATION_ERROR' | 'NETWORK_ERROR';
+    http_status?: number | null;
+    error_message: string;
+    failed_file_path?: string | null;
+    raw_context_json?: string | null;
+  }
+): Promise<string | null> {
+  try {
+    return await db.insert('ingest_error_logs', {
+      occurred_at: formatWibTimestamp(),
+      source_agent: entry.source_agent || 'python-watcher-agent',
+      machine_code: entry.machine_code ?? null,
+      instrument_type: entry.instrument_type ?? null,
+      pdf_original_filename: entry.pdf_original_filename || 'unknown.pdf',
+      sha256_checksum: entry.sha256_checksum ?? null,
+      error_stage: entry.error_stage,
+      http_status: entry.http_status ?? null,
+      error_message: entry.error_message.slice(0, 1500),
+      failed_file_path: entry.failed_file_path ?? null,
+      raw_context_json: entry.raw_context_json ?? null,
+    });
+  } catch {
+    return null;
+  }
+}
 
 export function parseMultiStatusParam(raw: unknown, allowed: Set<string>): string[] {
   const parts = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? [raw] : [];
@@ -123,51 +164,130 @@ router.post(
         pdfBuffer = Buffer.from(String(body.pdf_base64), 'base64');
       }
 
+      const db = await getDb();
+
       if (!pdfBuffer || pdfBuffer.length === 0) {
-        res.status(400).json({ error: 'File PDF wajib disertakan (multipart file atau pdf_base64)' });
+        const msg = 'File PDF wajib disertakan (multipart file atau pdf_base64)';
+        await recordIngestError(db, {
+          machine_code: body.machine_code ? String(body.machine_code).trim().toUpperCase() : null,
+          instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
+          pdf_original_filename: originalFilename,
+          error_stage: 'VALIDATION_ERROR',
+          http_status: 400,
+          error_message: msg,
+        });
+        res.status(400).json({ error: msg });
         return;
       }
 
       const computedSha256 = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
       if (body.sha256_checksum && String(body.sha256_checksum).toLowerCase() !== computedSha256) {
-        res.status(400).json({
-          error: 'Integritas PDF gagal: SHA-256 checksum tidak cocok dengan biner PDF yang diterima',
+        const msg = 'Integritas PDF gagal: SHA-256 checksum tidak cocok dengan biner PDF yang diterima';
+        await recordIngestError(db, {
+          machine_code: body.machine_code ? String(body.machine_code).trim().toUpperCase() : null,
+          instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
+          pdf_original_filename: originalFilename,
+          sha256_checksum: computedSha256,
+          error_stage: 'VALIDATION_ERROR',
+          http_status: 400,
+          error_message: msg,
+        });
+        res.status(400).json({ error: msg });
+        return;
+      }
+
+      const existingBySha = await db.queryOne<{
+        lab_results_id: string;
+        sample_name: string;
+        pdf_original_filename: string;
+        match_status: string;
+        release_status: string;
+        ingested_at: string;
+      }>(
+        `SELECT lab_results_id, sample_name, pdf_original_filename, match_status, release_status, ingested_at
+         FROM lab_results WHERE sha256_checksum = @sha`,
+        { sha: computedSha256 }
+      );
+      if (existingBySha) {
+        const dupMsg = `Duplikasi PDF ditolak (ALCOA+ Anti-Duplikasi): file '${originalFilename}' dengan SHA-256 '${computedSha256}' sudah tersimpan pada hasil uji '${existingBySha.sample_name}' (file: '${existingBySha.pdf_original_filename}', status: ${existingBySha.match_status}/${existingBySha.release_status}).`;
+        await recordIngestError(db, {
+          machine_code: body.machine_code ? String(body.machine_code).trim().toUpperCase() : null,
+          instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
+          pdf_original_filename: originalFilename,
+          sha256_checksum: computedSha256,
+          error_stage: 'DUPLICATE_SHA256',
+          http_status: 409,
+          error_message: dupMsg,
+          raw_context_json: JSON.stringify({ existing_lab_result: existingBySha }),
+        });
+        res.status(409).json({
+          error: dupMsg,
+          code: 'DUPLICATE_SHA256',
+          existing_lab_result: existingBySha,
         });
         return;
       }
 
       const sampleName = String(body.sample_name || '').trim();
       if (!sampleName) {
-        res.status(400).json({ error: 'sample_name hasil parsing PDF wajib diisi' });
+        const msg = 'sample_name hasil parsing PDF wajib diisi';
+        await recordIngestError(db, {
+          machine_code: body.machine_code ? String(body.machine_code).trim().toUpperCase() : null,
+          instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
+          pdf_original_filename: originalFilename,
+          sha256_checksum: computedSha256,
+          error_stage: 'VALIDATION_ERROR',
+          http_status: 400,
+          error_message: msg,
+        });
+        res.status(400).json({ error: msg });
         return;
       }
 
       const machineCode = String(body.machine_code || '').trim().toUpperCase();
-      const db = await getDb();
       const machine = await db.queryOne<{ mst_machines_id: string; machine_code: string }>(
         `SELECT mst_machines_id, machine_code FROM mst_machines WHERE UPPER(machine_code) = @code`,
         { code: machineCode }
       );
       if (!machine) {
-        res.status(404).json({
-          error: `Mesin/Instrumen tidak cocok: kode '${machineCode}' (dari file '${originalFilename}', detected_instrument_code='${body.detected_instrument_code || '-'}', instrument_type='${body.instrument_type || '-'}') tidak ditemukan di Master Mesin (mst_machines).`,
+        const msg = `Mesin/Instrumen tidak cocok: kode '${machineCode}' (dari file '${originalFilename}', detected_instrument_code='${body.detected_instrument_code || '-'}', instrument_type='${body.instrument_type || '-'}') tidak ditemukan di Master Mesin (mst_machines).`;
+        await recordIngestError(db, {
+          machine_code: machineCode || null,
+          instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
+          pdf_original_filename: originalFilename,
+          sha256_checksum: computedSha256,
+          error_stage: 'HTTP_4XX',
+          http_status: 404,
+          error_message: msg,
         });
+        res.status(404).json({ error: msg });
         return;
       }
 
       const analystName = String(body.analyst_name || 'Unknown Analyst').trim();
       const analystUserId = await resolveAnalystUserId(db, analystName);
 
-      const qcSample = await db.queryOne<{
+      const requestedBatchNo = body.batch_no ? String(body.batch_no).trim() : '';
+      const qcCandidates = await db.query<{
         qc_samples_id: string;
         sample_name: string;
+        batch_no: string;
+        test_type: string;
         status: string;
         sampled_at: string;
         started_at: string | null;
       }>(
-        `SELECT qc_samples_id, sample_name, status, sampled_at, started_at FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sampleName)`,
+        `SELECT qc_samples_id, sample_name, batch_no, test_type, status, sampled_at, started_at
+         FROM qc_samples
+         WHERE LOWER(sample_name) = LOWER(@sampleName)
+         ORDER BY CASE WHEN status IN ('QUEUED', 'IN_PROGRESS') THEN 0 ELSE 1 END ASC, sampled_at DESC`,
         { sampleName }
       );
+      const qcSample = requestedBatchNo
+        ? qcCandidates.find((c) => c.batch_no.toUpperCase() === requestedBatchNo.toUpperCase()) ?? null
+        : qcCandidates.length > 0
+        ? qcCandidates[0]
+        : null;
 
       const matchStatus = qcSample ? 'MATCHED' : 'UNMATCHED';
       let nearMatches: QcCandidateRow[] = [];
@@ -194,6 +314,27 @@ router.post(
         ? String(body.detected_instrument_code).trim().toUpperCase()
         : null;
 
+      const priorSameMachine = qcSample
+        ? await db.query<{
+            lab_results_id: string;
+            release_status: string;
+            test_attempt_no: number | null;
+          }>(
+            `SELECT lab_results_id, release_status, test_attempt_no
+             FROM lab_results
+             WHERE qc_sample_id = @qcId AND machine_id = @machineId
+             ORDER BY ingested_at DESC`,
+            { qcId: qcSample.qc_samples_id, machineId: machine.mst_machines_id }
+          )
+        : [];
+      const latestPrior = priorSameMachine[0] ?? null;
+      const retestOfId =
+        latestPrior && (latestPrior.release_status === 'REJECTED' || latestPrior.release_status === 'OOS')
+          ? latestPrior.lab_results_id
+          : null;
+      const nextAttemptNo =
+        priorSameMachine.reduce((mx, row) => Math.max(mx, Number(row.test_attempt_no || 1)), 0) + 1;
+
       const labResultId = await withTransaction(async (tx) => {
         const newId = await tx.insert('lab_results', {
           qc_sample_id: qcSample ? qcSample.qc_samples_id : null,
@@ -214,6 +355,9 @@ router.post(
           sha256_checksum: computedSha256,
           match_status: matchStatus,
           release_status: 'PENDING_SPV',
+          retest_of_lab_result_id: retestOfId,
+          superseded_by_id: null,
+          test_attempt_no: nextAttemptNo,
           format_version: body.format_version === 'ARSIP_LAMA' ? 'ARSIP_LAMA' : 'FORMAT_BARU',
           raw_metadata_json: body.raw_metadata_json
             ? typeof body.raw_metadata_json === 'string'
@@ -223,6 +367,13 @@ router.post(
           security_level: 1,
           ingested_at: now,
         });
+
+        if (retestOfId) {
+          await tx.execute(
+            `UPDATE lab_results SET superseded_by_id = @newId WHERE lab_results_id = @prevId`,
+            { newId, prevId: retestOfId }
+          );
+        }
 
         if (qcSample) {
           const waitMin = qcSample.started_at
@@ -292,6 +443,8 @@ router.post(
         match_detail: matchDetail,
         near_qc_candidates: nearMatches,
         release_status: 'PENDING_SPV',
+        test_attempt_no: nextAttemptNo,
+        retest_of_lab_result_id: retestOfId,
         sha256_checksum: computedSha256,
         pdf_storage_path: relStoragePath,
       });
@@ -641,6 +794,109 @@ router.get(
       res.setHeader('Content-Disposition', `inline; filename="${sanitizeFilename(row.pdf_original_filename)}"`);
       res.setHeader('X-Content-SHA256', actualHash);
       res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.post(
+  '/ingest-errors',
+  requireAgentApiKey,
+  async (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      const stageRaw = String(body.error_stage || 'PARSER_ERROR').trim().toUpperCase();
+      const allowedStages = new Set([
+        'PARSER_ERROR',
+        'HTTP_4XX',
+        'DUPLICATE_SHA256',
+        'VALIDATION_ERROR',
+        'NETWORK_ERROR',
+      ]);
+      const errorStage = (allowedStages.has(stageRaw) ? stageRaw : 'PARSER_ERROR') as
+        | 'PARSER_ERROR'
+        | 'HTTP_4XX'
+        | 'DUPLICATE_SHA256'
+        | 'VALIDATION_ERROR'
+        | 'NETWORK_ERROR';
+
+      const filename = String(body.pdf_original_filename || 'unknown.pdf').trim();
+      const message = String(body.error_message || 'Kegagalan ingest tanpa pesan').trim();
+      const db = await getDb();
+      const logId = await recordIngestError(db, {
+        source_agent: body.source_agent ? String(body.source_agent).trim() : 'python-watcher-agent',
+        machine_code: body.machine_code ? String(body.machine_code).trim().toUpperCase() : null,
+        instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
+        pdf_original_filename: filename,
+        sha256_checksum: body.sha256_checksum ? String(body.sha256_checksum).trim().toLowerCase() : null,
+        error_stage: errorStage,
+        http_status: body.http_status !== undefined && body.http_status !== null ? Number(body.http_status) : null,
+        error_message: message,
+        failed_file_path: body.failed_file_path ? String(body.failed_file_path).trim() : null,
+        raw_context_json: body.raw_context_json
+          ? typeof body.raw_context_json === 'string'
+            ? body.raw_context_json
+            : JSON.stringify(body.raw_context_json)
+          : null,
+      });
+      res.status(201).json({ ok: true, ingest_error_logs_id: logId });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.get(
+  '/ingest-errors',
+  requireAuth,
+  requireMenuPermission('LAB_RESULTS', 'view'),
+  async (req: Request, res: Response) => {
+    try {
+      const db = await getDb();
+      const dt = parseDataTableQuery(req.query, 'occurred_at', 'DESC', 50, 200);
+      const where: string[] = ['1=1'];
+      const params: Record<string, unknown> = {};
+
+      if (req.query.error_stage) {
+        where.push('error_stage = @stage');
+        params.stage = String(req.query.error_stage).trim().toUpperCase();
+      }
+      if (dt.search) {
+        where.push(
+          `(LOWER(pdf_original_filename) LIKE LOWER(@q)
+            OR LOWER(COALESCE(machine_code, '')) LIKE LOWER(@q)
+            OR LOWER(error_message) LIKE LOWER(@q)
+            OR LOWER(error_stage) LIKE LOWER(@q))`
+        );
+        params.q = `%${dt.search}%`;
+      }
+
+      const sortMap: Record<string, string> = {
+        occurred_at: `occurred_at ${dt.sortDir}, ingest_error_logs_id DESC`,
+        pdf_original_filename: `pdf_original_filename ${dt.sortDir}`,
+        machine_code: `machine_code ${dt.sortDir}`,
+        error_stage: `error_stage ${dt.sortDir}`,
+        http_status: `http_status ${dt.sortDir}`,
+      };
+      const orderBySql = sortMap[dt.sortBy] || sortMap.occurred_at;
+
+      const paged = await queryPaged<any>(db, {
+        selectSql: `*`,
+        fromWhereSql: `FROM ingest_error_logs WHERE ${where.join(' AND ')}`,
+        orderBySql,
+        params,
+        page: dt.page,
+        limit: dt.limit,
+      });
+
+      res.json({
+        data: paged.rows,
+        total: paged.total,
+        page: paged.page,
+        limit: paged.limit,
+        total_pages: paged.total_pages,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
