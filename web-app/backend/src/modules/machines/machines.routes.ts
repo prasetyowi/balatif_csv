@@ -19,7 +19,7 @@ const machineSchema = z.object({
   machine_name: z.string().min(2).max(150),
   area: z.enum(['LAB', 'PRODUKSI']),
   machine_category: z.string().min(2).max(60),
-  control_mode: z.enum(['PROPRIETARY_PC', 'HMI', 'MANUAL']),
+  control_mode: z.enum(['PROPRIETARY_PC', 'HMI', 'HMI_FULL', 'HMI_BASIC', 'MANUAL']),
   brand_model: z.string().min(2).max(150),
   generation_tag: z.enum(['TUA', 'MENENGAH', 'BARU']),
   pic_user_id: z.string().uuid().nullable().optional(),

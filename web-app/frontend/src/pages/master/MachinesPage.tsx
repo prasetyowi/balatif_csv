@@ -11,7 +11,7 @@ interface MachineRow {
   machine_name: string;
   area: 'LAB' | 'PRODUKSI';
   machine_category: string;
-  control_mode: 'PROPRIETARY_PC' | 'HMI' | 'MANUAL';
+  control_mode: 'PROPRIETARY_PC' | 'HMI' | 'HMI_FULL' | 'HMI_BASIC' | 'MANUAL';
   brand_model: string;
   generation_tag: 'TUA' | 'MENENGAH' | 'BARU';
   pic_user_id: string | null;
@@ -58,7 +58,7 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
     machine_name: '',
     area: 'LAB' as 'LAB' | 'PRODUKSI',
     machine_category: 'HPLC',
-    control_mode: 'PROPRIETARY_PC' as 'PROPRIETARY_PC' | 'HMI' | 'MANUAL',
+    control_mode: 'PROPRIETARY_PC' as 'PROPRIETARY_PC' | 'HMI' | 'HMI_FULL' | 'HMI_BASIC' | 'MANUAL',
     brand_model: '',
     generation_tag: 'BARU' as 'TUA' | 'MENENGAH' | 'BARU',
     pic_user_id: '',
@@ -506,9 +506,11 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
                 <SearchableSelect
                   value={form.control_mode}
                   options={[
-                    { value: 'PROPRIETARY_PC', label: 'PROPRIETARY_PC' },
-                    { value: 'HMI', label: 'HMI' },
-                    { value: 'MANUAL', label: 'MANUAL' },
+                    { value: 'PROPRIETARY_PC', label: 'PROPRIETARY_PC (Lab)' },
+                    { value: 'HMI_FULL', label: 'HMI_FULL (Counter/Alarm/Audit)' },
+                    { value: 'HMI_BASIC', label: 'HMI_BASIC (Inverter SET HZ / Timer)' },
+                    { value: 'HMI', label: 'HMI (Legacy)' },
+                    { value: 'MANUAL', label: 'MANUAL (Kenop / Non-HMI)' },
                   ]}
                   onChange={(val) => setForm({ ...form, control_mode: val as any })}
                 />

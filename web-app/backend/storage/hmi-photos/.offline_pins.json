@@ -1,0 +1,8 @@
+{
+  "andi.prod": {
+    "pin_salt": "a578fd34-4818-4bdd-ac29-7e0ae49abecf",
+    "pin_hash_sha256": "7b568df46e079ca5e08147d9fee29a584df5299d86a88d0e530344145946b321",
+    "expires_at": "2026-12-22T15:38:13.741Z",
+    "updated_at": "2026-12-08 22:38:13.848"
+  }
+}

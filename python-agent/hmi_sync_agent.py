@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import os
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -75,6 +76,7 @@ class SimulatorAdapter(BaseHmiAdapter):
 class CsvExportAdapter(BaseHmiAdapter):
     def __init__(self, export_dir: Path) -> None:
         self.export_dir = export_dir
+        self.last_file_sha256: Optional[str] = None
 
     def fetch_logs(self) -> List[Dict[str, Any]]:
         self.export_dir.mkdir(parents=True, exist_ok=True)
@@ -82,22 +84,34 @@ class CsvExportAdapter(BaseHmiAdapter):
         processed_dir.mkdir(exist_ok=True)
 
         logs: List[Dict[str, Any]] = []
-        for csv_path in sorted(self.export_dir.glob("*.csv")):
-            with csv_path.open("r", encoding="utf-8-sig") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    logs.append(
-                        {
-                            "machine_code": row["machine_code"].strip().upper(),
-                            "batch_no": row["batch_no"].strip().upper(),
-                            "log_type": row["log_type"].strip().upper(),
-                            "event_code": row.get("event_code") or None,
-                            "description": row["description"].strip(),
-                            "counter_value": float(row["counter_value"]) if row.get("counter_value") else None,
-                            "production_rate": float(row["production_rate"]) if row.get("production_rate") else None,
-                            "event_time": row["event_time"].strip(),
-                        }
-                    )
+        files = sorted(
+            [p for p in self.export_dir.iterdir() if p.is_file() and p.suffix.lower() in (".csv", ".txt")]
+        )
+        for csv_path in files:
+            raw_bytes = csv_path.read_bytes()
+            file_sha = hashlib.sha256(raw_bytes).hexdigest()
+            self.last_file_sha256 = file_sha
+            text = raw_bytes.decode("utf-8-sig", errors="replace")
+            first_line = text.splitlines()[0] if text.splitlines() else ""
+            delimiter = ";" if (";" in first_line and "," not in first_line) else ","
+
+            reader = csv.DictReader(text.splitlines(), delimiter=delimiter)
+            for row in reader:
+                if not row.get("machine_code") or not row.get("batch_no"):
+                    continue
+                logs.append(
+                    {
+                        "machine_code": row["machine_code"].strip().upper(),
+                        "batch_no": row["batch_no"].strip().upper(),
+                        "log_type": (row.get("log_type") or "COUNTER").strip().upper(),
+                        "event_code": row.get("event_code") or None,
+                        "description": (row.get("description") or "").strip(),
+                        "counter_value": float(row["counter_value"]) if row.get("counter_value") else None,
+                        "production_rate": float(row["production_rate"]) if row.get("production_rate") else None,
+                        "event_time": (row.get("event_time") or now_wib_str(0)).strip(),
+                        "raw_payload_json": {"source_file": csv_path.name, "source_file_sha256": file_sha},
+                    }
+                )
             shutil.move(str(csv_path), str(processed_dir / csv_path.name))
         return logs
 
@@ -121,12 +135,21 @@ class ModbusOpcUaAdapter(BaseHmiAdapter):
         )
 
 
-def push_hmi_logs(logs: List[Dict[str, Any]], api_url: str, api_key: str) -> Dict[str, Any]:
+def push_hmi_logs(
+    logs: List[Dict[str, Any]],
+    api_url: str,
+    api_key: str,
+    source_type: str = "AGENT",
+    source_file_sha256: Optional[str] = None,
+) -> Dict[str, Any]:
     endpoint = f"{api_url.rstrip('/')}/api/production/hmi-sync"
+    payload: Dict[str, Any] = {"logs": logs, "source_type": source_type}
+    if source_file_sha256:
+        payload["source_file_sha256"] = source_file_sha256
     resp = requests.post(
         endpoint,
         headers={"X-Agent-Api-Key": api_key, "Content-Type": "application/json"},
-        json={"logs": logs},
+        json=payload,
         timeout=30,
     )
     resp.raise_for_status()
@@ -155,7 +178,8 @@ def main() -> None:
         print("[HMI SYNC] Tidak ada log HMI baru untuk disinkronkan.")
         return
 
-    result = push_hmi_logs(logs, args.api_url, args.api_key)
+    source_sha = getattr(adapter, "last_file_sha256", None)
+    result = push_hmi_logs(logs, args.api_url, args.api_key, source_type="AGENT", source_file_sha256=source_sha)
     print(f"[HMI SYNC OK] Synced={result.get('synced_count')} log(s) -> {args.machine} Batch {args.batch}")
 
 

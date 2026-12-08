@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Scale, XCircle } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import {
+  enqueuePendingSync,
+  generateClientUuid,
+  getCachedProductionBundle,
+} from '../../lib/offlineDb';
 import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { ProductionStatusBar } from '../../components/ProductionStatusBar';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 
@@ -77,22 +83,38 @@ export const MassBalancePage: React.FC = () => {
     setError('');
     await Promise.all([
       loadBatches(1),
-      apiFetch<{ data: any[] }>('/api/production/products?approved_only=true&limit=10')
+      apiFetch<{ data: any[] }>('/api/production/products?approved_only=true&limit=20')
         .then((pRes) => {
           setProducts(pRes.data);
           if (!form.product_id && pRes.data[0]) {
             setForm((prev) => ({ ...prev, product_id: String(pRes.data[0].mst_products_id) }));
           }
         })
-        .catch(() => {}),
-      apiFetch<{ data: any[] }>('/api/machines?area=PRODUKSI&limit=10')
+        .catch(async () => {
+          const cached = await getCachedProductionBundle();
+          if (cached?.products?.length) {
+            setProducts(cached.products);
+            if (!form.product_id) {
+              setForm((prev) => ({ ...prev, product_id: String(cached.products[0].mst_products_id) }));
+            }
+          }
+        }),
+      apiFetch<{ data: any[] }>('/api/machines?area=PRODUKSI&limit=20')
         .then((mRes) => {
           setMachines(mRes.data);
           if (!form.machine_id && mRes.data[0]) {
             setForm((prev) => ({ ...prev, machine_id: String(mRes.data[0].mst_machines_id) }));
           }
         })
-        .catch(() => {}),
+        .catch(async () => {
+          const cached = await getCachedProductionBundle();
+          if (cached?.machines?.length) {
+            setMachines(cached.machines);
+            if (!form.machine_id) {
+              setForm((prev) => ({ ...prev, machine_id: String(cached.machines[0].mst_machines_id) }));
+            }
+          }
+        }),
       apiFetch<{ data: any[] }>('/api/production/hmi-alarms')
         .then((aRes) => setHmiAlarms(aRes.data))
         .catch(() => {}),
@@ -120,20 +142,34 @@ export const MassBalancePage: React.FC = () => {
     e.preventDefault();
     setError('');
     setMessage('');
+    const clientUuid = generateClientUuid();
+    const payload = {
+      client_uuid: clientUuid,
+      batch_no: form.batch_no,
+      product_id: form.product_id,
+      machine_id: form.machine_id,
+      shift: form.shift,
+      raw_material_kg: Number(form.raw_material_kg),
+      good_tablets: Number(form.good_tablets),
+      reject_weight_g: Number(form.reject_weight_g),
+      investigation_note: form.investigation_note || null,
+      linked_hmi_alarm_id: form.linked_hmi_alarm_id || null,
+      offline_recorded_at: !navigator.onLine ? new Date().toISOString() : null,
+    };
+
+    if (!navigator.onLine) {
+      await enqueuePendingSync('MASS_BALANCE', '/api/production/mass-balance', payload, clientUuid);
+      setMessage(
+        `Mode Offline: Mass Balance Batch ${form.batch_no.toUpperCase()} disimpan ke IndexedDB (antrean PENDING_SYNC).`
+      );
+      setForm((prev) => ({ ...prev, batch_no: '', investigation_note: '', linked_hmi_alarm_id: '' }));
+      return;
+    }
+
     try {
       const res = await apiFetch<any>('/api/production/mass-balance', {
         method: 'POST',
-        body: JSON.stringify({
-          batch_no: form.batch_no,
-          product_id: form.product_id,
-          machine_id: form.machine_id,
-          shift: form.shift,
-          raw_material_kg: Number(form.raw_material_kg),
-          good_tablets: Number(form.good_tablets),
-          reject_weight_g: Number(form.reject_weight_g),
-          investigation_note: form.investigation_note || null,
-          linked_hmi_alarm_id: form.linked_hmi_alarm_id || null,
-        }),
+        body: JSON.stringify(payload),
       });
       setMessage(
         `Batch ${res.batch_no} dicatat: Target=${res.target_tablets}, Variance=${res.variance_tablets} (${res.approval_status}).`
@@ -146,6 +182,19 @@ export const MassBalancePage: React.FC = () => {
       }));
       loadData();
     } catch (err) {
+      if (!navigator.onLine || (err instanceof TypeError && /fetch|network/i.test(err.message))) {
+        await enqueuePendingSync(
+          'MASS_BALANCE',
+          '/api/production/mass-balance',
+          payload,
+          clientUuid,
+          { actor_username: user?.username || 'operator' }
+        );
+        setMessage(
+          `Jaringan terputus: Mass Balance Batch ${form.batch_no.toUpperCase()} diamankan ke IndexedDB (PENDING_SYNC).`
+        );
+        return;
+      }
       setError((err as Error).message);
     }
   };
@@ -174,6 +223,7 @@ export const MassBalancePage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <ProductionStatusBar />
       <div>
         <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
           <Scale className="w-5 h-5 text-blue-700" />

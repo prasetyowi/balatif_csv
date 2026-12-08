@@ -18,7 +18,11 @@ export type AuditActionType =
   | 'REQUEST_REMATCH'
   | 'RELEASE_BATCH'
   | 'HMI_SYNC'
-  | 'EXPORT';
+  | 'EXPORT'
+  | 'DIGITAL_LOGBOOK'
+  | 'RECORD_MASS_BALANCE'
+  | 'HMI_USB_IMPORT'
+  | 'OFFLINE_LOGIN';
 
 export interface AuditLogInput {
   actor_user_id?: string | null;

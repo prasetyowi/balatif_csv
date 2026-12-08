@@ -13,7 +13,7 @@ const machineSchema = zod_1.z.object({
     machine_name: zod_1.z.string().min(2).max(150),
     area: zod_1.z.enum(['LAB', 'PRODUKSI']),
     machine_category: zod_1.z.string().min(2).max(60),
-    control_mode: zod_1.z.enum(['PROPRIETARY_PC', 'HMI', 'MANUAL']),
+    control_mode: zod_1.z.enum(['PROPRIETARY_PC', 'HMI', 'HMI_FULL', 'HMI_BASIC', 'MANUAL']),
     brand_model: zod_1.z.string().min(2).max(150),
     generation_tag: zod_1.z.enum(['TUA', 'MENENGAH', 'BARU']),
     pic_user_id: zod_1.z.string().uuid().nullable().optional(),

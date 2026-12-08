@@ -129,6 +129,7 @@ const AppRoutes: React.FC = () => {
         />
 
         {/* Stage 4: Produksi & Mass Balance */}
+        <Route path="/produksi" element={<Navigate to="/produksi/manual-logbook" replace />} />
         <Route
           path="/produksi/manual-logbook"
           element={

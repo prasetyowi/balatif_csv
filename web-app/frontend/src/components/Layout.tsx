@@ -36,6 +36,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { formatNowWibDateTime } from '../lib/datetime';
+import { getPendingSyncItems, syncPendingQueue } from '../lib/offlineDb';
 import { MenuNode } from '../types';
 
 const ICON_MAP: Record<string, React.FC<{ className?: string }>> = {
@@ -79,6 +80,43 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [wibTime, setWibTime] = useState('');
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+
+  useEffect(() => {
+    const refreshPending = () => {
+      getPendingSyncItems()
+        .then((items) => setPendingSyncCount(items.length))
+        .catch(() => {});
+    };
+    const handleOnline = async () => {
+      setIsOnline(true);
+      setSyncingOffline(true);
+      try {
+        let safety = 0;
+        while (safety < 20) {
+          const res = await syncPendingQueue(3);
+          setPendingSyncCount(res.remaining);
+          if (res.synced === 0 || res.remaining === 0) break;
+          safety++;
+        }
+      } finally {
+        setSyncingOffline(false);
+      }
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    refreshPending();
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('balatif:pending-sync-changed', refreshPending);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('balatif:pending-sync-changed', refreshPending);
+    };
+  }, []);
 
   useEffect(() => {
     if (!user || (user.approval_level ?? 0) < 1) {
@@ -325,7 +363,35 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                isOnline
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-300'
+              }`}
+            >
+              {isOnline ? 'Online' : 'Offline PWA'}
+            </span>
+            {pendingSyncCount > 0 && (
+              <button
+                type="button"
+                disabled={!isOnline || syncingOffline}
+                onClick={async () => {
+                  setSyncingOffline(true);
+                  try {
+                    const res = await syncPendingQueue(5);
+                    setPendingSyncCount(res.remaining);
+                    window.dispatchEvent(new Event('balatif:offline-synced'));
+                  } finally {
+                    setSyncingOffline(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-[11px] font-semibold"
+              >
+                {syncingOffline ? 'Menyinkronkan...' : `Sync Antrean (${pendingSyncCount})`}
+              </button>
+            )}
             <div className="hidden sm:block px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 tabular-nums">
               {wibTime}
             </div>

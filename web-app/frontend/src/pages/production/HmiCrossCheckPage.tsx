@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, Wrench } from 'lucide-react';
-import { apiFetch } from '../../lib/api';
+import { Activity, AlertTriangle, CheckCircle2, Upload, Wrench } from 'lucide-react';
+import { apiFetch, getToken } from '../../lib/api';
 import { formatDateTime } from '../../lib/datetime';
 import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { ProductionStatusBar } from '../../components/ProductionStatusBar';
 
 export const HmiCrossCheckPage: React.FC = () => {
   const [search, setSearch] = useState('');
@@ -16,6 +17,41 @@ export const HmiCrossCheckPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [summaries, setSummaries] = useState<any[]>([]);
   const [error, setError] = useState('');
+  const [uploadMsg, setUploadMsg] = useState('');
+  const [uploading, setUploading] = useState(false);
+
+  const handleUsbImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setUploadMsg('');
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const token = getToken();
+      const res = await fetch('/api/production/hmi-import-usb', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.error || 'Gagal mengimpor file USB HMI');
+      }
+      setUploadMsg(
+        `Berhasil impor ${json.imported_count} baris dari '${file.name}' (SHA-256: ${String(
+          json.source_file_sha256 || ''
+        ).slice(0, 12)}...).`
+      );
+      loadData(1);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
 
   const loadData = async (
     nextPage = page,
@@ -61,6 +97,7 @@ export const HmiCrossCheckPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <ProductionStatusBar />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
@@ -72,7 +109,24 @@ export const HmiCrossCheckPage: React.FC = () => {
             reject), dan AUDIT_CONTROL (bongkar-pasang punch & die / line clearance).
           </p>
         </div>
+        <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer shadow-sm">
+          <Upload className="w-4 h-4" />
+          <span>{uploading ? 'Mengimpor CSV/TXT...' : 'Upload Export USB HMI (CSV/TXT)'}</span>
+          <input
+            type="file"
+            accept=".csv,.txt,text/csv,text/plain"
+            disabled={uploading}
+            onChange={handleUsbImport}
+            className="hidden"
+          />
+        </label>
       </div>
+
+      {uploadMsg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+          {uploadMsg}
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -179,6 +233,10 @@ export const HmiCrossCheckPage: React.FC = () => {
                 <td className="py-2.5 px-4">
                   <div className="font-bold">{l.machine_code}</div>
                   <div className="text-slate-500">Batch {l.batch_no}</div>
+                  <div className="text-[10px] font-mono text-slate-400">
+                    {l.source_type || 'AGENT'}
+                    {l.source_file_sha256 ? ` • ${String(l.source_file_sha256).slice(0, 10)}...` : ''}
+                  </div>
                 </td>
                 <td className="py-2.5 px-4">
                   <span

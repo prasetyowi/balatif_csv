@@ -1,0 +1,25 @@
+{
+  "name": "Balatif CSV — Produksi & Traceability",
+  "short_name": "Balatif CSV",
+  "description": "Aplikasi PWA Offline-First untuk Pencatatan Produksi, Logbook Digital HMI, dan Mass Balance PT Balatif",
+  "start_url": "/produksi",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0f172a",
+  "background_color": "#f4f6f8",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

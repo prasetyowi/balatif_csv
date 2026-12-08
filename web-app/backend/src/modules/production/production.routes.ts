@@ -1,4 +1,8 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Router, Request, Response } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import {
   getDb,
@@ -6,13 +10,159 @@ import {
   queryPaged,
   withTransaction,
 } from '../../config/database';
+import { env } from '../../config/env';
 import { requireAgentApiKey, requireAuth } from '../../middleware/auth';
 import { requireApprovalLevel, requireMenuPermission } from '../../middleware/rbac';
 import { ApprovalError, ApprovalService } from '../approvals/approvalService';
 import { recordAudit } from '../trails/auditService';
-import { formatWibTimestamp } from '../../utils/time';
+import { formatWibDateOnly, formatWibTimestamp } from '../../utils/time';
 
 const router = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+
+function getHmiPhotoDir(): string {
+  return path.resolve(env.certStorageDir, '../hmi-photos');
+}
+
+interface OfflinePinRecord {
+  pin_salt: string;
+  pin_hash_sha256: string;
+  expires_at: string;
+  updated_at: string;
+}
+
+function getOfflinePinsPath(): string {
+  const dir = getHmiPhotoDir();
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, '.offline_pins.json');
+}
+
+function loadOfflinePins(): Record<string, OfflinePinRecord> {
+  try {
+    const file = getOfflinePinsPath();
+    if (!fs.existsSync(file)) return {};
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, OfflinePinRecord>;
+  } catch {
+    return {};
+  }
+}
+
+function saveOfflinePin(username: string, record: OfflinePinRecord): void {
+  const file = getOfflinePinsPath();
+  const pins = loadOfflinePins();
+  pins[username.toLowerCase()] = record;
+  fs.writeFileSync(file, JSON.stringify(pins, null, 2), 'utf8');
+}
+
+function storeHmiPhotoReadOnly(
+  buffer: Buffer,
+  originalName: string
+): { relPath: string; sha256: string } {
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  const monthDir = formatWibDateOnly().slice(0, 7);
+  const rootDir = getHmiPhotoDir();
+  const targetDir = path.join(rootDir, monthDir);
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const safeName = (originalName || 'hmi_photo.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const fileName = `${sha256.slice(0, 12)}_${safeName}`;
+  let targetPath = path.join(targetDir, fileName);
+  if (fs.existsSync(targetPath)) {
+    const existingHash = crypto.createHash('sha256').update(fs.readFileSync(targetPath)).digest('hex');
+    if (existingHash !== sha256) {
+      targetPath = path.join(targetDir, `${Date.now()}_${fileName}`);
+    } else {
+      return {
+        relPath: path.relative(rootDir, targetPath).replace(/\\/g, '/'),
+        sha256,
+      };
+    }
+  }
+  fs.writeFileSync(targetPath, buffer, { flag: 'wx' });
+  try {
+    fs.chmodSync(targetPath, 0o444);
+  } catch {
+    // ignore on unsupported FS
+  }
+  return {
+    relPath: path.relative(rootDir, targetPath).replace(/\\/g, '/'),
+    sha256,
+  };
+}
+
+function extractPhotoBuffer(
+  req: Request,
+  body: Record<string, unknown>
+): { buffer: Buffer; filename: string } | null {
+  if (req.file && req.file.buffer && req.file.buffer.length > 0) {
+    return {
+      buffer: req.file.buffer,
+      filename: req.file.originalname || 'hmi_photo.jpg',
+    };
+  }
+  if (body.hmi_photo_base64 && typeof body.hmi_photo_base64 === 'string') {
+    const raw = body.hmi_photo_base64.trim();
+    if (!raw) return null;
+    const stripped = raw.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+    const buf = Buffer.from(stripped, 'base64');
+    if (buf.length === 0) return null;
+    return {
+      buffer: buf,
+      filename:
+        typeof body.hmi_photo_filename === 'string' && body.hmi_photo_filename.trim()
+          ? body.hmi_photo_filename.trim()
+          : 'hmi_photo.jpg',
+    };
+  }
+  return null;
+}
+
+function parseDelimitedHmiLines(rawText: string): Array<Record<string, string>> {
+  const lines = rawText
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('#'));
+  if (lines.length === 0) return [];
+
+  const delimiter = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+  const splitRow = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delimiter && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const headers = splitRow(lines[0]).map((h) => h.toLowerCase().replace(/\s+/g, '_'));
+  const rows: Array<Record<string, string>> = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitRow(lines[i]);
+    if (cols.length < 3) continue;
+    const obj: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      obj[h] = cols[idx] ?? '';
+    });
+    rows.push(obj);
+  }
+  return rows;
+}
 
 const productSchema = z.object({
   product_code: z.string().min(2).max(50),
@@ -26,6 +176,7 @@ const productSchema = z.object({
 });
 
 const manualLogSchema = z.object({
+  client_uuid: z.string().min(8).max(64).nullable().optional(),
   batch_no: z.string().min(2).max(80),
   product_id: z.string().uuid(),
   machine_id: z.string().uuid(),
@@ -33,11 +184,19 @@ const manualLogSchema = z.object({
   inlet_temp_c: z.number().nullable().optional(),
   outlet_temp_c: z.number().nullable().optional(),
   rpm: z.number().min(0).nullable().optional(),
+  set_hz: z.number().min(0).max(999.99).nullable().optional(),
+  time_set_min: z.number().int().min(0).nullable().optional(),
+  run_time_min: z.number().int().min(0).nullable().optional(),
+  line_clearance_verified: z.boolean().optional().default(false),
   manual_params_json: z.record(z.unknown()).nullable().optional(),
   investigation_notes: z.string().max(1000).nullable().optional(),
+  hmi_photo_base64: z.string().nullable().optional(),
+  hmi_photo_filename: z.string().max(255).nullable().optional(),
+  offline_recorded_at: z.string().max(40).nullable().optional(),
 });
 
 const massBalanceSchema = z.object({
+  client_uuid: z.string().min(8).max(64).nullable().optional(),
   batch_no: z.string().min(2).max(80),
   product_id: z.string().uuid(),
   machine_id: z.string().uuid(),
@@ -48,9 +207,16 @@ const massBalanceSchema = z.object({
   inlet_temp_c: z.number().nullable().optional(),
   outlet_temp_c: z.number().nullable().optional(),
   rpm: z.number().min(0).nullable().optional(),
+  set_hz: z.number().min(0).max(999.99).nullable().optional(),
+  time_set_min: z.number().int().min(0).nullable().optional(),
+  run_time_min: z.number().int().min(0).nullable().optional(),
+  line_clearance_verified: z.boolean().optional().default(false),
   investigation_notes: z.string().max(1000).nullable().optional(),
   investigation_note: z.string().max(2000).nullable().optional(),
   linked_hmi_alarm_id: z.string().uuid().nullable().optional(),
+  hmi_photo_base64: z.string().nullable().optional(),
+  hmi_photo_filename: z.string().max(255).nullable().optional(),
+  offline_recorded_at: z.string().max(40).nullable().optional(),
 });
 
 const approveMassBalanceSchema = z.object({
@@ -73,6 +239,8 @@ const hmiLogEntrySchema = z.object({
 
 const hmiSyncPayloadSchema = z.object({
   logs: z.array(hmiLogEntrySchema).min(1),
+  source_type: z.enum(['AGENT', 'USB_UPLOAD']).optional().default('AGENT'),
+  source_file_sha256: z.string().max(64).nullable().optional(),
 });
 
 // 8A: Master Produk & SOP Bobot Standar (2-tier approval on create/edit)
@@ -407,19 +575,62 @@ router.post(
   '/manual-logbook',
   requireAuth,
   requireMenuPermission('PROD_MANUAL_LOGBOOK', 'create'),
+  upload.single('photo'),
   async (req: Request, res: Response) => {
     try {
-      const parsed = manualLogSchema.safeParse(req.body);
+      const rawBody: Record<string, unknown> = { ...(req.body || {}) };
+      for (const numKey of ['inlet_temp_c', 'outlet_temp_c', 'rpm', 'set_hz', 'time_set_min', 'run_time_min']) {
+        if (typeof rawBody[numKey] === 'string') {
+          rawBody[numKey] = rawBody[numKey] === '' ? null : Number(rawBody[numKey]);
+        }
+      }
+      if (typeof rawBody.line_clearance_verified === 'string') {
+        rawBody.line_clearance_verified = rawBody.line_clearance_verified === 'true' || rawBody.line_clearance_verified === '1';
+      }
+      if (typeof rawBody.manual_params_json === 'string' && rawBody.manual_params_json.trim()) {
+        try {
+          rawBody.manual_params_json = JSON.parse(rawBody.manual_params_json);
+        } catch {
+          rawBody.manual_params_json = null;
+        }
+      }
+
+      const parsed = manualLogSchema.safeParse(rawBody);
       if (!parsed.success) {
         res.status(400).json({ error: 'Data logbook mesin manual tidak valid', details: parsed.error.flatten() });
         return;
       }
       const d = parsed.data;
+      const db = await getDb();
+
+      if (d.client_uuid) {
+        const existingByUuid = await db.queryOne<any>(
+          `SELECT prod_batches_id, batch_no, approval_status, hmi_photo_sha256
+           FROM prod_batches WHERE client_uuid = @cuuid`,
+          { cuuid: d.client_uuid.trim() }
+        );
+        if (existingByUuid) {
+          res.status(200).json({
+            prod_batches_id: existingByUuid.prod_batches_id,
+            batch_no: existingByUuid.batch_no,
+            status: existingByUuid.approval_status,
+            hmi_photo_sha256: existingByUuid.hmi_photo_sha256 || null,
+            deduplicated: true,
+          });
+          return;
+        }
+      }
+
+      const photoInput = extractPhotoBuffer(req, rawBody);
+      const storedPhoto = photoInput ? storeHmiPhotoReadOnly(photoInput.buffer, photoInput.filename) : null;
+
       const now = formatWibTimestamp();
+      const recordedAt = d.offline_recorded_at ? d.offline_recorded_at.trim() : now;
       const batchNo = d.batch_no.trim().toUpperCase();
 
       const id = await withTransaction(async (tx) => {
         const newId = await tx.insert('prod_batches', {
+          client_uuid: d.client_uuid ? d.client_uuid.trim() : null,
           batch_no: batchNo,
           product_id: d.product_id,
           machine_id: d.machine_id,
@@ -435,12 +646,18 @@ router.post(
           inlet_temp_c: d.inlet_temp_c !== null && d.inlet_temp_c !== undefined ? Number(d.inlet_temp_c.toFixed(2)) : null,
           outlet_temp_c: d.outlet_temp_c !== null && d.outlet_temp_c !== undefined ? Number(d.outlet_temp_c.toFixed(2)) : null,
           rpm: d.rpm !== null && d.rpm !== undefined ? Number(d.rpm.toFixed(2)) : null,
+          set_hz: d.set_hz !== null && d.set_hz !== undefined ? Number(d.set_hz.toFixed(2)) : null,
+          time_set_min: d.time_set_min ?? null,
+          run_time_min: d.run_time_min ?? null,
+          line_clearance_verified: d.line_clearance_verified ? 1 : 0,
+          hmi_photo_path: storedPhoto ? storedPhoto.relPath : null,
+          hmi_photo_sha256: storedPhoto ? storedPhoto.sha256 : null,
           manual_params_json: d.manual_params_json ? JSON.stringify(d.manual_params_json) : null,
           investigation_notes: d.investigation_notes ?? null,
           investigation_note: d.investigation_notes ?? null,
           approval_status: 'BALANCED',
           security_level: 1,
-          recorded_at: now,
+          recorded_at: recordedAt,
           updated_at: now,
         });
 
@@ -451,11 +668,18 @@ router.post(
             actor_role: req.user!.role_code,
             ip_address: req.clientIp || '127.0.0.1',
             module_name: 'PROD_MANUAL_LOGBOOK',
-            action_type: 'CREATE',
+            action_type: 'DIGITAL_LOGBOOK',
             entity_type: 'prod_batches',
             entity_id: newId,
-            new_values: { ...d, batch_no: batchNo },
-            notes: `Logbook digital mesin manual (0-tier tanpa approval) untuk Batch ${batchNo}`,
+            new_values: {
+              batch_no: batchNo,
+              client_uuid: d.client_uuid ?? null,
+              set_hz: d.set_hz ?? null,
+              time_set_min: d.time_set_min ?? null,
+              run_time_min: d.run_time_min ?? null,
+              hmi_photo_sha256: storedPhoto ? storedPhoto.sha256 : null,
+            },
+            notes: `Logbook digital produksi (0-tier tanpa approval) untuk Batch ${batchNo}${d.offline_recorded_at ? ' [Offline Sync]' : ''}`,
           },
           tx
         );
@@ -463,12 +687,50 @@ router.post(
         return newId;
       });
 
-      res.status(201).json({ prod_batches_id: id, batch_no: batchNo, status: 'BALANCED' });
+      res.status(201).json({
+        prod_batches_id: id,
+        batch_no: batchNo,
+        status: 'BALANCED',
+        hmi_photo_sha256: storedPhoto ? storedPhoto.sha256 : null,
+      });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
     }
   }
 );
+
+router.get('/batches/:id/photo', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const db = await getDb();
+    const row = await db.queryOne<{
+      hmi_photo_path: string | null;
+      hmi_photo_sha256: string | null;
+    }>(`SELECT hmi_photo_path, hmi_photo_sha256 FROM prod_batches WHERE prod_batches_id = @id`, { id });
+    if (!row || !row.hmi_photo_path) {
+      res.status(404).json({ error: 'Foto layar HMI belum tersedia' });
+      return;
+    }
+    const rootDir = getHmiPhotoDir();
+    const fullPath = path.resolve(rootDir, row.hmi_photo_path);
+    if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ error: 'Berkas foto HMI tidak ditemukan di penyimpanan read-only' });
+      return;
+    }
+    const buf = fs.readFileSync(fullPath);
+    const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+    if (row.hmi_photo_sha256 && actualSha !== row.hmi_photo_sha256) {
+      res.status(409).json({ error: 'PERINGATAN INTEGRITAS ALCOA+: Checksum SHA-256 foto HMI tidak cocok!' });
+      return;
+    }
+    const ext = path.extname(fullPath).toLowerCase();
+    res.setHeader('Content-Type', ext === '.png' ? 'image/png' : 'image/jpeg');
+    res.setHeader('X-Content-SHA256', actualSha);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
 
 router.post(
   '/mass-balance',
@@ -483,6 +745,26 @@ router.post(
       }
       const d = parsed.data;
       const db = await getDb();
+
+      if (d.client_uuid) {
+        const existingByUuid = await db.queryOne<any>(
+          `SELECT prod_batches_id, batch_no, target_tablets, reject_tablets_calc, variance_tablets, approval_status
+           FROM prod_batches WHERE client_uuid = @cuuid`,
+          { cuuid: d.client_uuid.trim() }
+        );
+        if (existingByUuid) {
+          res.status(200).json({
+            prod_batches_id: existingByUuid.prod_batches_id,
+            batch_no: existingByUuid.batch_no,
+            target_tablets: Number(existingByUuid.target_tablets),
+            reject_tablets_calc: Number(existingByUuid.reject_tablets_calc),
+            variance_tablets: Number(existingByUuid.variance_tablets),
+            approval_status: existingByUuid.approval_status,
+            deduplicated: true,
+          });
+          return;
+        }
+      }
       const product = await db.queryOne<{
         mst_products_id: string;
         product_code: string;
@@ -532,13 +814,16 @@ router.post(
         }
       }
 
-      // Bagian 3B: Both Normal (1-tier SPV) and Anomaly (2-tier SPV -> PM) start at PENDING_SPV
       const approvalStatus = 'PENDING_SPV';
       const batchNo = d.batch_no.trim().toUpperCase();
       const now = formatWibTimestamp();
+      const recordedAt = d.offline_recorded_at ? d.offline_recorded_at.trim() : now;
+      const photoInput = extractPhotoBuffer(req, req.body || {});
+      const storedPhoto = photoInput ? storeHmiPhotoReadOnly(photoInput.buffer, photoInput.filename) : null;
 
       const id = await withTransaction(async (tx) => {
         const newId = await tx.insert('prod_batches', {
+          client_uuid: d.client_uuid ? d.client_uuid.trim() : null,
           batch_no: batchNo,
           product_id: d.product_id,
           machine_id: d.machine_id,
@@ -554,12 +839,18 @@ router.post(
           inlet_temp_c: d.inlet_temp_c ?? null,
           outlet_temp_c: d.outlet_temp_c ?? null,
           rpm: d.rpm ?? null,
+          set_hz: d.set_hz !== null && d.set_hz !== undefined ? Number(d.set_hz.toFixed(2)) : null,
+          time_set_min: d.time_set_min ?? null,
+          run_time_min: d.run_time_min ?? null,
+          line_clearance_verified: d.line_clearance_verified ? 1 : 0,
+          hmi_photo_path: storedPhoto ? storedPhoto.relPath : null,
+          hmi_photo_sha256: storedPhoto ? storedPhoto.sha256 : null,
           investigation_notes: noteText || null,
           investigation_note: noteText || null,
           linked_hmi_alarm_id: d.linked_hmi_alarm_id ?? null,
           approval_status: approvalStatus,
           security_level: 1,
-          recorded_at: now,
+          recorded_at: recordedAt,
           updated_at: now,
         });
 
@@ -585,10 +876,11 @@ router.post(
             actor_role: req.user!.role_code,
             ip_address: req.clientIp || '127.0.0.1',
             module_name: 'PROD_MASS_BALANCE',
-            action_type: 'CREATE',
+            action_type: 'RECORD_MASS_BALANCE',
             entity_type: 'prod_batches',
             entity_id: newId,
             new_values: {
+              client_uuid: d.client_uuid ?? null,
               batch_no: batchNo,
               raw_material_kg: rawKg,
               target_tablets: targetTablets,
@@ -599,7 +891,7 @@ router.post(
               linked_hmi_alarm_id: d.linked_hmi_alarm_id ?? null,
               approval_status: approvalStatus,
             },
-            notes: `Rekonsiliasi Mass Balance Batch ${batchNo}: variance=${varianceTablets} (${approvalStatus})`,
+            notes: `Rekonsiliasi Mass Balance Batch ${batchNo}: variance=${varianceTablets} (${approvalStatus})${d.offline_recorded_at ? ' [Offline Sync]' : ''}`,
           },
           tx
         );
@@ -725,6 +1017,8 @@ router.post(
             counter_value: item.counter_value ?? null,
             production_rate: item.production_rate ?? null,
             raw_payload_json: item.raw_payload_json ? JSON.stringify(item.raw_payload_json) : null,
+            source_type: parsed.data.source_type || 'AGENT',
+            source_file_sha256: parsed.data.source_file_sha256 ?? null,
             event_time: item.event_time,
             synced_at: now,
           });
@@ -754,6 +1048,265 @@ router.post(
     }
   }
 );
+
+router.post(
+  '/hmi-import-usb',
+  requireAuth,
+  requireMenuPermission('PROD_HMI_CROSSCHECK', 'view'),
+  upload.single('file'),
+  async (req: Request, res: Response) => {
+    try {
+      let rawText = '';
+      let originalName = String(req.body?.filename || 'hmi_usb_export.csv').trim();
+      let fileBuf: Buffer | null = null;
+
+      if (req.file && req.file.buffer && req.file.buffer.length > 0) {
+        fileBuf = req.file.buffer;
+        rawText = req.file.buffer.toString('utf8');
+        originalName = req.file.originalname || originalName;
+      } else if (req.body?.content_text) {
+        rawText = String(req.body.content_text);
+        fileBuf = Buffer.from(rawText, 'utf8');
+      }
+
+      if (!fileBuf || !rawText.trim()) {
+        res.status(400).json({ error: 'File CSV/TXT ekspor USB HMI wajib disertakan' });
+        return;
+      }
+
+      const fileSha256 = crypto.createHash('sha256').update(fileBuf).digest('hex');
+      const parsedRows = parseDelimitedHmiLines(rawText);
+      if (parsedRows.length === 0) {
+        res.status(400).json({
+          error:
+            'Tidak ada baris data valid di file CSV/TXT. Pastikan header mencakup machine_code,batch_no,log_type,description,event_time.',
+        });
+        return;
+      }
+
+      const db = await getDb();
+      const machines = await db.query<{ mst_machines_id: string; machine_code: string }>(
+        `SELECT mst_machines_id, machine_code FROM mst_machines`
+      );
+      const machineMap = new Map(machines.map((m) => [m.machine_code.toUpperCase(), m.mst_machines_id]));
+      const now = formatWibTimestamp();
+      const allowedTypes = new Set(['COUNTER', 'ALARM_HISTORY', 'AUDIT_CONTROL']);
+      const insertedIds: string[] = [];
+      const batchSet = new Set<string>();
+
+      await withTransaction(async (tx) => {
+        for (const r of parsedRows) {
+          const mCode = (r.machine_code || String(req.body?.default_machine_code || '')).trim().toUpperCase();
+          const bNo = (r.batch_no || String(req.body?.default_batch_no || '')).trim().toUpperCase();
+          const lType = (r.log_type || 'COUNTER').trim().toUpperCase();
+          const desc = (r.description || '').trim();
+          const evTime = (r.event_time || now).trim();
+
+          if (!mCode || !bNo || !desc || !allowedTypes.has(lType)) {
+            throw new Error(
+              `Baris tidak valid pada file USB HMI (machine_code='${mCode}', batch_no='${bNo}', log_type='${lType}')`
+            );
+          }
+          const machineId = machineMap.get(mCode);
+          if (!machineId) {
+            throw new Error(`Mesin HMI '${mCode}' tidak terdaftar di Master Mesin`);
+          }
+
+          const logId = await tx.insert('prod_hmi_logs', {
+            machine_id: machineId,
+            batch_no: bNo,
+            log_type: lType,
+            event_code: r.event_code ? r.event_code.trim() : null,
+            description: desc,
+            counter_value: r.counter_value ? Number(r.counter_value) : null,
+            production_rate: r.production_rate ? Number(r.production_rate) : null,
+            raw_payload_json: JSON.stringify({ source_filename: originalName, raw_row: r }),
+            source_type: 'USB_UPLOAD',
+            source_file_sha256: fileSha256,
+            event_time: evTime,
+            synced_at: now,
+          });
+          insertedIds.push(logId);
+          batchSet.add(bNo);
+        }
+
+        await recordAudit(
+          {
+            actor_user_id: req.user!.mst_users_id,
+            actor_username: req.user!.username,
+            actor_role: req.user!.role_code,
+            ip_address: req.clientIp || '127.0.0.1',
+            module_name: 'PROD_HMI_CROSSCHECK',
+            action_type: 'HMI_USB_IMPORT',
+            entity_type: 'prod_hmi_logs',
+            entity_id: insertedIds.join(','),
+            new_values: {
+              filename: originalName,
+              source_file_sha256: fileSha256,
+              imported_count: insertedIds.length,
+              batch_nos: Array.from(batchSet),
+            },
+            notes: `Impor USB HMI '${originalName}' (${insertedIds.length} baris, SHA-256: ${fileSha256.slice(0, 12)}...)`,
+          },
+          tx
+        );
+      });
+
+      res.status(201).json({
+        ok: true,
+        imported_count: insertedIds.length,
+        source_file_sha256: fileSha256,
+        batch_nos: Array.from(batchSet),
+      });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  }
+);
+
+router.post('/offline-register-pin', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as {
+      pin_salt?: string;
+      pin_hash_sha256?: string;
+      expires_at?: string;
+    };
+    const pinSalt = String(body.pin_salt || '').trim();
+    const pinHash = String(body.pin_hash_sha256 || '').trim().toLowerCase();
+    if (!pinSalt || !/^[a-f0-9]{64}$/.test(pinHash)) {
+      res.status(400).json({ error: 'pin_salt dan pin_hash_sha256 (64 hex) wajib valid' });
+      return;
+    }
+    const defaultExp = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = String(body.expires_at || defaultExp);
+    saveOfflinePin(req.user!.username, {
+      pin_salt: pinSalt,
+      pin_hash_sha256: pinHash,
+      expires_at: expiresAt,
+      updated_at: formatWibTimestamp(),
+    });
+    res.json({ ok: true, username: req.user!.username, expires_at: expiresAt });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+router.get('/offline-bundle', requireAuth, async (req: Request, res: Response) => {
+  try {
+    const db = await getDb();
+    const [machines, products, rawOperators] = await Promise.all([
+      db.query(
+        `SELECT mst_machines_id, machine_code, machine_name, machine_category, control_mode,
+                brand_model, generation_tag, hmi_connection_config
+         FROM mst_machines
+         WHERE area = 'PRODUKSI' AND is_active = 1
+         ORDER BY machine_code ASC`
+      ),
+      db.query(
+        `SELECT mst_products_id, product_code, product_name, dosage_form, std_tablet_weight_mg,
+                deviation_tolerance_pct, punch_die_spec, sop_reference
+         FROM mst_products
+         WHERE approval_status = 'APPROVED' AND is_active = 1
+         ORDER BY product_code ASC`
+      ),
+      db.query<any>(
+        `SELECT u.mst_users_id, u.username, u.full_name, u.department, u.job_title,
+                r.role_code, u.security_level, u.approval_level
+         FROM mst_users u
+         INNER JOIN mst_roles r ON r.mst_roles_id = u.role_id
+         WHERE u.is_active = 1 AND r.role_code IN ('OPERATOR_PRODUKSI', 'SUPERVISOR', 'PLANT_MANAGER', 'ADMIN_IT')
+         ORDER BY u.full_name ASC`
+      ),
+    ]);
+
+    const pins = loadOfflinePins();
+    const offlineUsers = rawOperators.map((u) => {
+      const pin = pins[String(u.username || '').toLowerCase()];
+      return {
+        mst_users_id: u.mst_users_id,
+        username: u.username,
+        full_name: u.full_name,
+        department: u.department,
+        job_title: u.job_title,
+        role_code: u.role_code,
+        role: u.role_code,
+        security_level: u.security_level,
+        approval_level: u.approval_level,
+        pin_salt: pin?.pin_salt || null,
+        pin_hash_sha256: pin?.pin_hash_sha256 || null,
+        expires_at: pin?.expires_at || null,
+      };
+    });
+
+    res.json({
+      generated_at: formatWibTimestamp(),
+      master_machines: machines,
+      master_products: products,
+      offline_users: offlineUsers,
+      machines,
+      products,
+      operators: offlineUsers,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+async function handleOfflineLoginAudit(req: Request, res: Response): Promise<void> {
+  try {
+    const body = req.body || {};
+    const db = await getDb();
+    const clientUuid = body.client_uuid ? String(body.client_uuid).trim() : null;
+    if (clientUuid) {
+      const existing = await db.queryOne<{ sys_audit_trails_id: string }>(
+        `SELECT sys_audit_trails_id FROM sys_audit_trails
+         WHERE action_type = 'OFFLINE_LOGIN' AND notes LIKE @pat`,
+        { pat: `%${clientUuid}%` }
+      );
+      if (existing) {
+        res.json({ ok: true, idempotent: true, client_uuid: clientUuid });
+        return;
+      }
+    }
+
+    const actorUsername = String(body.actor_username || body.username || req.user!.username);
+    await recordAudit(
+      {
+        actor_user_id: req.user!.mst_users_id,
+        actor_username: actorUsername,
+        actor_role: String(body.role_code || req.user!.role_code),
+        ip_address: req.clientIp || '127.0.0.1',
+        module_name: 'PWA_OFFLINE',
+        action_type: 'OFFLINE_LOGIN',
+        entity_type: 'mst_users',
+        entity_id: req.user!.mst_users_id,
+        new_values: {
+          client_uuid: clientUuid,
+          offline_login_at: body.offline_login_at || body.created_at_local || formatWibTimestamp(),
+          shift: body.shift || null,
+        },
+        notes: `Login offline ganti shift tablet produksi (${actorUsername})${clientUuid ? ` [uuid:${clientUuid}]` : ''}`,
+      },
+      db
+    );
+    res.status(201).json({ ok: true, client_uuid: clientUuid });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+}
+
+router.post('/offline-login-audit', requireAuth, handleOfflineLoginAudit);
+router.post('/offline-sync/login-log', requireAuth, handleOfflineLoginAudit);
+
+router.post('/batches', (req: Request, res: Response, next) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const isLogbook =
+    body.queue_type === 'DIGITAL_LOGBOOK' ||
+    body.hmi_photo_base64 !== undefined ||
+    body.set_hz !== undefined;
+  req.url = isLogbook ? '/manual-logbook' : '/mass-balance';
+  (router as unknown as { handle: (r: Request, s: Response, n: unknown) => void }).handle(req, res, next);
+});
 
 router.get(
   '/hmi-crosscheck',

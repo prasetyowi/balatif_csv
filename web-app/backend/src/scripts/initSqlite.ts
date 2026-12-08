@@ -107,7 +107,7 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       machine_name TEXT NOT NULL,
       area TEXT NOT NULL CHECK (area IN ('LAB', 'PRODUKSI')),
       machine_category TEXT NOT NULL,
-      control_mode TEXT NOT NULL CHECK (control_mode IN ('PROPRIETARY_PC', 'HMI', 'MANUAL')),
+      control_mode TEXT NOT NULL CHECK (control_mode IN ('PROPRIETARY_PC', 'HMI', 'HMI_FULL', 'HMI_BASIC', 'MANUAL')),
       brand_model TEXT NOT NULL,
       generation_tag TEXT NOT NULL CHECK (generation_tag IN ('TUA', 'MENENGAH', 'BARU')),
       pic_user_id TEXT NULL REFERENCES mst_users(mst_users_id),
@@ -241,6 +241,13 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       inlet_temp_c REAL NULL,
       outlet_temp_c REAL NULL,
       rpm REAL NULL,
+      set_hz REAL NULL,
+      time_set_min INTEGER NULL,
+      run_time_min INTEGER NULL,
+      hmi_photo_path TEXT NULL,
+      hmi_photo_sha256 TEXT NULL,
+      line_clearance_verified INTEGER NOT NULL DEFAULT 0,
+      client_uuid TEXT NULL,
       manual_params_json TEXT NULL,
       investigation_notes TEXT NULL,
       investigation_note TEXT NULL,
@@ -267,9 +274,13 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       counter_value REAL NULL,
       production_rate REAL NULL,
       raw_payload_json TEXT NULL,
+      source_type TEXT NOT NULL DEFAULT 'AGENT' CHECK (source_type IN ('AGENT', 'USB_UPLOAD')),
+      source_file_sha256 TEXT NULL,
       event_time TEXT NOT NULL,
       synced_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
     );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS UX_prod_batches_client_uuid ON prod_batches(client_uuid) WHERE client_uuid IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS trx_approvals (
       trx_approvals_id TEXT PRIMARY KEY,
@@ -299,7 +310,8 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
         'LOGIN', 'LOGOUT', 'LOGIN_FAILED',
         'CREATE', 'UPDATE', 'DELETE',
         'APPROVE', 'REJECT',
-        'INGEST_PDF', 'RECONCILE', 'REQUEST_REMATCH', 'RELEASE_BATCH', 'HMI_SYNC', 'EXPORT'
+        'INGEST_PDF', 'RECONCILE', 'REQUEST_REMATCH', 'RELEASE_BATCH', 'HMI_SYNC', 'EXPORT',
+        'DIGITAL_LOGBOOK', 'RECORD_MASS_BALANCE', 'HMI_USB_IMPORT', 'OFFLINE_LOGIN'
       )),
       entity_type TEXT NOT NULL,
       entity_id TEXT NULL,
