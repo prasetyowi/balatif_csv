@@ -112,6 +112,7 @@ export const LabResultsPage: React.FC = () => {
   const [activeTitle, setActiveTitle] = useState('');
 
   const [reviewTarget, setReviewTarget] = useState<LabResultRow | null>(null);
+  const [detailRow, setDetailRow] = useState<LabResultRow | null>(null);
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [rejectType, setRejectType] = useState<'REJECTED' | 'OOS'>('REJECTED');
   const [decisionNote, setDecisionNote] = useState('');
@@ -254,30 +255,37 @@ export const LabResultsPage: React.FC = () => {
     }
   };
 
+  const releasedCount = rows.filter((r) => r.release_status === 'RELEASED').length;
+  const pendingCount = rows.filter(
+    (r) => r.release_status === 'PENDING_SPV' || r.release_status === 'PENDING_PM'
+  ).length;
+  const quarantineCount = rows.filter(
+    (r) =>
+      r.match_status === 'UNMATCHED' ||
+      r.match_status === 'UNRECOGNIZED_TEMPLATE' ||
+      r.match_status === 'NEEDS_REVIEW'
+  ).length;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <FileCheck2 className="w-5 h-5 text-blue-700" />
-            Hasil Uji Laboratorium & Rilis Approval Bertingkat
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+          <h1 className="tremor-page-title">Hasil Uji Laboratorium</h1>
+          <p className="tremor-page-subtitle mt-0.5 flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-emerald-600" />
-            PDF read-only dengan SHA-256 & alur rilis: PENDING_SPV (Supervisor) → PENDING_PM (Plant
-            Manager) → RELEASED.
+            Arsip PDF SHA-256 · Alur rilis: PENDING_SPV → PENDING_PM → RELEASED
           </p>
         </div>
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm text-xs">
+        <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 text-xs">
           <button
             type="button"
             onClick={() => setActiveTab('results')}
-            className={`px-3.5 py-1.5 rounded-lg font-bold transition-colors ${activeTab === 'results'
-              ? 'bg-blue-700 text-white shadow'
-              : 'text-slate-600 hover:text-slate-900'
+            className={`px-3 py-1.5 rounded-md font-medium transition-colors ${activeTab === 'results'
+              ? 'bg-blue-600 text-white'
+              : 'text-gray-600 hover:text-gray-900'
               }`}
           >
-            Hasil Uji Lab ({totalRows})
+            Hasil Uji ({totalRows})
           </button>
           <button
             type="button"
@@ -285,16 +293,43 @@ export const LabResultsPage: React.FC = () => {
               setActiveTab('ingest_errors');
               loadIngestErrors(1);
             }}
-            className={`px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors ${activeTab === 'ingest_errors'
-              ? 'bg-red-700 text-white shadow'
-              : 'text-slate-600 hover:text-slate-900'
+            className={`px-3 py-1.5 rounded-md font-medium flex items-center gap-1.5 transition-colors ${activeTab === 'ingest_errors'
+              ? 'bg-rose-600 text-white'
+              : 'text-gray-600 hover:text-gray-900'
               }`}
           >
             <AlertTriangle className="w-3.5 h-3.5" />
-            Log Error Ingest ({totalErrRows})
+            Log Gagal ({totalErrRows})
           </button>
         </div>
       </div>
+
+      {activeTab === 'results' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="tremor-card-padded border-l-4 !border-l-blue-600">
+            <div className="tremor-kpi-label">Total Hasil</div>
+            <div className="tremor-kpi-value mt-1">{totalRows}</div>
+          </div>
+          <div className="tremor-card-padded border-l-4 !border-l-emerald-600">
+            <div className="tremor-kpi-label">Released (Halaman Ini)</div>
+            <div className="tremor-kpi-value mt-1 text-emerald-700 dark:text-emerald-400">
+              {releasedCount}
+            </div>
+          </div>
+          <div className="tremor-card-padded border-l-4 !border-l-amber-500">
+            <div className="tremor-kpi-label">Menunggu Rilis</div>
+            <div className="tremor-kpi-value mt-1 text-amber-700 dark:text-amber-400">
+              {pendingCount}
+            </div>
+          </div>
+          <div className="tremor-card-padded border-l-4 !border-l-rose-600">
+            <div className="tremor-kpi-label">Perlu Tinjauan</div>
+            <div className="tremor-kpi-value mt-1 text-rose-700 dark:text-rose-400">
+              {quarantineCount}
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
@@ -402,7 +437,7 @@ export const LabResultsPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+        <div className="tremor-card overflow-hidden">
           <DataTableToolbar
             searchValue={search}
             onSearchChange={setSearch}
@@ -462,22 +497,22 @@ export const LabResultsPage: React.FC = () => {
             limit={50}
           />
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="tremor-table">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 uppercase text-slate-600">
-                  <th className="py-3 px-3">Sample Name & Batch</th>
-                  <th className="py-3 px-3">Instrumen & Analis</th>
-                  <th className="py-3 px-3">sampled_at</th>
-                  <th className="py-3 px-3">started_at</th>
-                  <th className="py-3 px-3">completed_at</th>
-                  <th className="py-3 px-3">started_by</th>
-                  <th className="py-3 px-3">waiting_time_minutes</th>
-                  <th className="py-3 px-3">Status Match & Rilis</th>
-                  <th className="py-3 px-3">SHA-256 Checksum</th>
-                  <th className="py-3 px-3 text-right">Aksi</th>
+                <tr>
+                  <th>Sampel</th>
+                  <th>Instrumen & Parameter</th>
+                  <th>Sampling</th>
+                  <th>Mulai</th>
+                  <th>Selesai</th>
+                  <th>Analis Mulai</th>
+                  <th>Waktu Tunggu</th>
+                  <th>Status</th>
+                  <th>SHA-256</th>
+                  <th className="text-right">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {rows.map((r) => {
                   const canProcessRelease =
                     Boolean(r.pending_approval_id) &&

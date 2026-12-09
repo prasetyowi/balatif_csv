@@ -223,26 +223,18 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Users className="w-5 h-5 text-blue-700" />
-            Master Pengguna & Tingkatan Approval
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Akun personal individu dengan kontrol Security Level (visibilitas data) & Approval Level
-            berjenjang.
+          <h1 className="tremor-page-title">Master Pengguna</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Akun personal, Security Level, dan tingkatan otoritas persetujuan
           </p>
         </div>
         {can('MASTER_USERS', 'create') && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold shadow-sm"
-          >
+          <button type="button" onClick={openCreate} className="tremor-btn-primary">
             <Plus className="w-4 h-4" />
-            Tambah Akun Personal
+            Tambah Pengguna
           </button>
         )}
       </div>

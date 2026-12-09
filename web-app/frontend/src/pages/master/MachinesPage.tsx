@@ -243,16 +243,12 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Cpu className="w-5 h-5 text-blue-700" />
-            Master Mesin & Instrumen (Lab & Produksi)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Registrasi instrumen lab (HPLC, Polarimeter, UV-Vis, Titrasi, FTIR) beserta folder
-            ekspor PDF serta mesin HMI & manual produksi.
+          <h1 className="tremor-page-title">Master Mesin & Instrumen</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Registrasi instrumen lab, nomor seri, template PDF, dan mesin produksi
           </p>
         </div>
         {can('MASTER_MACHINES', 'create') && (

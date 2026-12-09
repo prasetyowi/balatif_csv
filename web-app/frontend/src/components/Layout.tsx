@@ -24,16 +24,19 @@ import {
   LogOut,
   Menu as MenuIcon,
   Microscope,
+  Moon,
   PackageCheck,
   Scale,
   SearchCheck,
   ShieldCheck,
+  Sun,
   Tablet,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { apiFetch } from '../lib/api';
 import { formatNowWibDateTime } from '../lib/datetime';
 import { getPendingSyncItems, syncPendingQueue } from '../lib/offlineDb';
@@ -75,6 +78,7 @@ function renderIcon(name: string | null, className = 'w-4 h-4') {
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, menus, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -183,18 +187,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             to={l2.route_path}
             onClick={() => setSidebarOpen(false)}
             className={`flex-1 flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${isActive
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              ? 'bg-blue-50 text-blue-600 border border-blue-200'
+              : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
               }`}
           >
             {renderIcon(l2.icon_name, 'w-4 h-4 shrink-0')}
             <span className="truncate flex-1">{l2.menu_name}</span>
             {l2.menu_code === 'APPROVAL_INBOX' && pendingApprovalCount > 0 && (
               <span
-                title={`${pendingApprovalCount} approval belum diproses`}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold leading-none shrink-0"
+                title={`${pendingApprovalCount} persetujuan menunggu`}
+                className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold tabular-nums leading-none shrink-0"
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                 {pendingApprovalCount}
               </span>
             )}
@@ -203,7 +206,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             <button
               type="button"
               onClick={() => toggleGroup(l2.menu_code)}
-              className="p-1.5 text-slate-400 hover:text-white"
+              className="p-1.5 text-gray-400 hover:text-gray-700"
               aria-label={`Toggle ${l2.menu_name}`}
             >
               {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
@@ -211,7 +214,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           )}
         </div>
         {hasChildren && isOpen && (
-          <div className="ml-5 pl-2.5 border-l border-slate-700 space-y-0.5">
+          <div className="ml-5 pl-2.5 border-l border-gray-200 space-y-0.5">
             {l2.children.map((l3) => {
               const l3Active = location.pathname === l3.route_path;
               return (
@@ -220,8 +223,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   to={l3.route_path}
                   onClick={() => setSidebarOpen(false)}
                   className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${l3Active
-                    ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-blue-50 text-blue-600'
+                    : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900'
                     }`}
                 >
                   {renderIcon(l3.icon_name, 'w-3.5 h-3.5 shrink-0')}
@@ -236,20 +239,20 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   };
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-slate-900 text-slate-100">
-      <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-white text-gray-900 border-r border-gray-200">
+      <div className="px-4 py-4 border-b border-gray-200 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white shadow">
+          <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-semibold text-xs text-white">
             BL
           </div>
           <div>
-            <div className="text-sm font-bold tracking-tight">BALATIF CSV</div>
-            <div className="text-[11px] text-slate-400">Traceability & BPOM Audit</div>
+            <div className="text-sm font-semibold tracking-tight text-gray-900">Balatif CSV</div>
+            <div className="text-[11px] text-gray-500">Traceability & Audit BPOM</div>
           </div>
         </div>
         <button
           type="button"
-          className="lg:hidden p-1.5 text-slate-400 hover:text-white"
+          className="lg:hidden p-1.5 text-gray-400 hover:text-gray-700"
           onClick={() => setSidebarOpen(false)}
         >
           <X className="w-5 h-5" />
@@ -261,12 +264,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           to="/"
           onClick={() => setSidebarOpen(false)}
           className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${location.pathname === '/'
-            ? 'bg-blue-600 text-white'
-            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            ? 'bg-blue-50 text-blue-600 border border-blue-200'
+            : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
             }`}
         >
           <LayoutDashboard className="w-4 h-4" />
-          <span>Dashboard Utama</span>
+          <span>Ringkasan</span>
         </Link>
 
         {menus.map((l1) => {
@@ -276,13 +279,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <button
                 type="button"
                 onClick={() => toggleGroup(l1.menu_code)}
-                className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 hover:text-slate-200"
+                className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 hover:text-gray-700"
               >
                 <span className="flex items-center gap-1.5">
                   {renderIcon(l1.icon_name, 'w-3.5 h-3.5')}
                   {l1.menu_name}
                   {l1.menu_code === 'AUDIT_COMPLIANCE' && pendingApprovalCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-bold leading-none">
+                    <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold tabular-nums leading-none">
                       {pendingApprovalCount}
                     </span>
                   )}
@@ -295,21 +298,21 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         })}
       </nav>
 
-      <div className="p-3 border-t border-slate-800 bg-slate-950/50 space-y-2.5">
+      <div className="p-3 border-t border-gray-200 bg-gray-50/70 space-y-2.5">
         {user && (
-          <div className="px-2 py-1.5 rounded-lg bg-slate-800/70">
-            <div className="text-xs font-semibold text-white truncate">{user.full_name}</div>
-            <div className="text-[11px] text-slate-400 truncate">
+          <div className="px-2.5 py-2 rounded-lg bg-white border border-gray-200">
+            <div className="text-xs font-semibold text-gray-900 truncate">{user.full_name}</div>
+            <div className="text-[11px] text-gray-500 truncate">
               @{user.username} • {user.department}
             </div>
             <div className="mt-1.5 flex flex-wrap gap-1">
-              <span className="px-1.5 py-0.5 text-[10px] rounded bg-blue-500/20 text-blue-300 font-medium">
+              <span className="tremor-badge tremor-badge-blue text-[10px]">
                 Sec Lv.{user.security_level}
               </span>
-              <span className="px-1.5 py-0.5 text-[10px] rounded bg-emerald-500/20 text-emerald-300 font-medium">
+              <span className="tremor-badge tremor-badge-emerald text-[10px]">
                 Appr Lv.{user.approval_level}
               </span>
-              <span className="px-1.5 py-0.5 text-[10px] rounded bg-slate-700 text-slate-300 font-medium">
+              <span className="tremor-badge tremor-badge-neutral text-[10px]">
                 {user.role_code}
               </span>
             </div>
@@ -318,17 +321,17 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <button
           type="button"
           onClick={logout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-red-600/90 text-slate-200 hover:text-white transition-colors"
+          className="tremor-btn-secondary w-full text-xs text-gray-700 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50"
         >
-          <LogOut className="w-4 h-4" />
-          <span>Keluar (Akhiri Sesi Personal)</span>
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Keluar</span>
         </button>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 transition-colors duration-150">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-72 shrink-0 sticky top-0 h-screen">
         {sidebarContent}
@@ -337,7 +340,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       {/* Mobile/Tablet Drawer */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="w-72 h-full shadow-2xl">{sidebarContent}</div>
+          <div className="w-72 h-full">{sidebarContent}</div>
           <div
             className="flex-1 bg-slate-900/60"
             onClick={() => setSidebarOpen(false)}
@@ -347,7 +350,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-6 py-3 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800 px-4 lg:px-6 py-3 flex items-center justify-between gap-3 transition-colors duration-150">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -358,20 +361,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <MenuIcon className="w-5 h-5" />
             </button>
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-blue-700">
-                PT Balatif Malang — On-Premise CSV Platform
+              <div className="text-xs font-medium text-gray-500">
+                PT Balatif Malang — Operasional & Audit BPOM
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
             <span
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                isOnline
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-300'
+              className={`tremor-badge ${
+                isOnline ? 'tremor-badge-emerald' : 'tremor-badge-amber'
               }`}
             >
-              {isOnline ? 'Online' : 'Offline PWA'}
+              {isOnline ? 'Online' : 'Mode Offline'}
             </span>
             {pendingSyncCount > 0 && (
               <button
@@ -387,14 +388,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     setSyncingOffline(false);
                   }
                 }}
-                className="px-2.5 py-1 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-[11px] font-semibold"
+                className="tremor-btn-primary text-xs py-1 px-2.5"
               >
-                {syncingOffline ? 'Menyinkronkan...' : `Sync Antrean (${pendingSyncCount})`}
+                {syncingOffline ? 'Menyinkronkan...' : `Sinkronkan (${pendingSyncCount})`}
               </button>
             )}
-            <div className="hidden sm:block px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 tabular-nums">
+            <div className="hidden sm:block px-2.5 py-1 rounded-md bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 text-xs font-medium text-gray-600 dark:text-slate-300 tabular-nums">
               {wibTime}
             </div>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Ubah tema tampilan"
+              title={theme === 'dark' ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+              className="p-2 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-gray-600 dark:text-slate-300 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors duration-150"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
           </div>
         </header>
 

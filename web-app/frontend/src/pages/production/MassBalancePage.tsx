@@ -222,16 +222,12 @@ export const MassBalancePage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <ProductionStatusBar />
       <div>
-        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-          <Scale className="w-5 h-5 text-blue-700" />
-          Kalkulasi & Rekonsiliasi Mass Balance (Zero Unaccounted Variance)
-        </h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Normal (Variance = 0): 1 tingkat Supervisor. Anomali (Variance != 0): wajib investigasi +
-          pilihan bukti Alarm History HMI & approval 2 tingkat (Supervisor → Plant Manager).
+        <h1 className="tremor-page-title">Mass Balance Produksi</h1>
+        <p className="tremor-page-subtitle mt-0.5">
+          Rekonsiliasi hasil tablet baik, reject, dan investigasi selisih batch
         </p>
       </div>
 

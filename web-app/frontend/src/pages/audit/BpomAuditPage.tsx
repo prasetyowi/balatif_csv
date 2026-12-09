@@ -229,10 +229,10 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
           <button
             type="button"
             onClick={() => setMode('SERAGAM')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+            className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
               mode === 'SERAGAM'
-                ? 'bg-blue-700 text-white shadow'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-blue-600 text-white'
+                : 'text-gray-600 hover:text-gray-900'
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5" />
@@ -241,10 +241,10 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
           <button
             type="button"
             onClick={() => setMode('INTERNAL')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+            className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors ${
               mode === 'INTERNAL'
-                ? 'bg-slate-900 text-white shadow'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-gray-900 text-white'
+                : 'text-gray-600 hover:text-gray-900'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />

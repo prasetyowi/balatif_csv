@@ -121,26 +121,18 @@ export const MenusPage: React.FC = () => {
   const parentCandidates = flat.filter((m) => m.menu_level === form.menu_level - 1);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <MenuIcon className="w-5 h-5 text-blue-700" />
-            Master Menu Web (Hierarki 3 Tingkat)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Struktur dinamis Menu (Level 1) → Sub Menu (Level 2) → Detail Sub Menu (Level 3) yang
-            mengatur navigasi sidebar & proteksi API.
+          <h1 className="tremor-page-title">Master Menu</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Struktur navigasi 3 tingkat dan kontrol akses rute aplikasi
           </p>
         </div>
         {can('MASTER_MENUS', 'create') && (
-          <button
-            type="button"
-            onClick={() => setShowModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
-          >
+          <button type="button" onClick={() => setShowModal(true)} className="tremor-btn-primary">
             <Plus className="w-4 h-4" />
-            Tambah Node Menu
+            Tambah Menu
           </button>
         )}
       </div>

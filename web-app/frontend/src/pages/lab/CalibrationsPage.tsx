@@ -154,29 +154,54 @@ export const CalibrationsPage: React.FC = () => {
     }
   };
 
+  const validCount = rows.filter((r) => r.computed_status === 'VALID').length;
+  const dueSoonCount = rows.filter((r) => r.computed_status === 'DUE_SOON').length;
+  const expiredCount = rows.filter((r) => r.computed_status === 'EXPIRED').length;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Gauge className="w-5 h-5 text-blue-700" />
-            Kalibrasi & Kualifikasi Instrumen Lab (IQ/OQ/PQ)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Pelacakan status kalibrasi otomatis (VALID, DUE_SOON H-30, EXPIRED) dengan sertifikat
-            PDF & approval berjenjang.
+          <h1 className="tremor-page-title">Kalibrasi & Kualifikasi</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Jadwal kualifikasi instrumen lab (IQ/OQ/PQ) dan sertifikat berlaku
           </p>
         </div>
         {can('LAB_CALIBRATIONS', 'create') && (
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
+            className="tremor-btn-primary"
           >
             <Plus className="w-4 h-4" />
-            Input Kalibrasi Baru
+            Tambah Kalibrasi
           </button>
         )}
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="tremor-card-padded border-l-4 !border-l-blue-600">
+          <div className="tremor-kpi-label">Total Kalibrasi</div>
+          <div className="tremor-kpi-value mt-1">{totalRows}</div>
+        </div>
+        <div className="tremor-card-padded border-l-4 !border-l-emerald-600">
+          <div className="tremor-kpi-label">Valid</div>
+          <div className="tremor-kpi-value mt-1 text-emerald-700 dark:text-emerald-400">
+            {validCount}
+          </div>
+        </div>
+        <div className="tremor-card-padded border-l-4 !border-l-amber-500">
+          <div className="tremor-kpi-label">Jatuh Tempo (H-30)</div>
+          <div className="tremor-kpi-value mt-1 text-amber-700 dark:text-amber-400">
+            {dueSoonCount}
+          </div>
+        </div>
+        <div className="tremor-card-padded border-l-4 !border-l-rose-600">
+          <div className="tremor-kpi-label">Kedaluwarsa</div>
+          <div className="tremor-kpi-value mt-1 text-rose-700 dark:text-rose-400">
+            {expiredCount}
+          </div>
+        </div>
       </div>
 
       {error && (
@@ -190,7 +215,7 @@ export const CalibrationsPage: React.FC = () => {
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+      <div className="tremor-card overflow-x-auto">
         <DataTableToolbar
           searchValue={search}
           onSearchChange={setSearch}
@@ -222,19 +247,19 @@ export const CalibrationsPage: React.FC = () => {
           onPageChange={(nextPage) => loadData(nextPage)}
           limit={50}
         />
-        <table className="w-full text-left border-collapse text-xs">
+        <table className="tremor-table">
           <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 uppercase text-slate-600">
-              <th className="py-3 px-4">Instrumen</th>
-              <th className="py-3 px-4">Jenis & No. Sertifikat</th>
-              <th className="py-3 px-4">Jadwal Kualifikasi</th>
-              <th className="py-3 px-4">Engineer / Vendor</th>
-              <th className="py-3 px-4">Status Validitas</th>
-              <th className="py-3 px-4">Approval</th>
-              <th className="py-3 px-4 text-right">Aksi</th>
+            <tr>
+              <th>Instrumen</th>
+              <th>Sertifikat</th>
+              <th>Jadwal</th>
+              <th>Teknisi / Vendor</th>
+              <th>Validitas</th>
+              <th>Persetujuan</th>
+              <th className="text-right">Aksi</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody>
             {rows.map((r) => (
               <tr key={r.lab_calibrations_id} className="hover:bg-slate-50/70">
                 <td className="py-3 px-4">

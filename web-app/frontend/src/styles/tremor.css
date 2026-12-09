@@ -1,0 +1,302 @@
+/* Tremor-inspired Modular Design Tokens & Components (Light + Dark) */
+:root {
+  --tremor-bg-canvas: #f9fafb;
+  --tremor-bg-surface: #ffffff;
+  --tremor-bg-subtle: #f3f4f6;
+  --tremor-border: #e5e7eb;
+  --tremor-border-subtle: #f3f4f6;
+  --tremor-text-primary: #111827;
+  --tremor-text-secondary: #6b7280;
+  --tremor-accent: #2563eb;
+  --tremor-accent-hover: #1d4ed8;
+  --tremor-row-hover: #f9fafb;
+  --tremor-input-bg: #ffffff;
+  --tremor-input-border: #d1d5db;
+}
+
+:root.dark {
+  --tremor-bg-canvas: #09090b;
+  --tremor-bg-surface: #111827;
+  --tremor-bg-subtle: #1e293b;
+  --tremor-border: #1f2937;
+  --tremor-border-subtle: #1f2937;
+  --tremor-text-primary: #f8fafc;
+  --tremor-text-secondary: #94a3b8;
+  --tremor-accent: #2563eb;
+  --tremor-accent-hover: #3b82f6;
+  --tremor-row-hover: rgba(30, 41, 59, 0.5);
+  --tremor-input-bg: #09090b;
+  --tremor-input-border: #334155;
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--tremor-bg-canvas);
+  color: var(--tremor-text-primary);
+  font-family: 'Plus Jakarta Sans', Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.tremor-card {
+  background-color: var(--tremor-bg-surface);
+  border: 1px solid var(--tremor-border);
+  border-radius: 8px;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.tremor-card-padded {
+  background-color: var(--tremor-bg-surface);
+  border: 1px solid var(--tremor-border);
+  border-radius: 8px;
+  padding: 1.5rem;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.tremor-page-title {
+  color: var(--tremor-text-primary);
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.tremor-page-subtitle {
+  color: var(--tremor-text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.tremor-kpi-label {
+  color: var(--tremor-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.tremor-kpi-value {
+  color: var(--tremor-text-primary);
+  font-size: 1.75rem;
+  line-height: 2.125rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tremor-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  background-color: var(--tremor-accent);
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 0.5rem 0.875rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background-color 150ms ease;
+}
+
+.tremor-btn-primary:hover:not(:disabled) {
+  background-color: var(--tremor-accent-hover);
+}
+
+.tremor-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tremor-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  background-color: var(--tremor-bg-surface);
+  color: var(--tremor-text-primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 0.5rem 0.875rem;
+  border-radius: 8px;
+  border: 1px solid var(--tremor-border);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.tremor-btn-secondary:hover:not(:disabled) {
+  background-color: var(--tremor-row-hover);
+}
+
+.tremor-input {
+  width: 100%;
+  background-color: var(--tremor-input-bg);
+  color: var(--tremor-text-primary);
+  border: 1px solid var(--tremor-input-border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.tremor-input:focus {
+  border-color: var(--tremor-accent);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+.tremor-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.8125rem;
+}
+
+.tremor-table thead tr {
+  border-bottom: 1px solid var(--tremor-border);
+  background-color: var(--tremor-bg-canvas);
+}
+
+.tremor-table th {
+  padding: 0.75rem 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--tremor-text-secondary);
+  white-space: nowrap;
+}
+
+.tremor-table tbody tr {
+  border-bottom: 1px solid var(--tremor-border-subtle);
+  transition: background-color 120ms ease;
+}
+
+.tremor-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.tremor-table tbody tr:hover {
+  background-color: var(--tremor-row-hover);
+}
+
+.tremor-table td {
+  padding: 0.75rem 1rem;
+  color: var(--tremor-text-primary);
+  vertical-align: middle;
+}
+
+.tremor-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.tremor-badge-neutral {
+  background-color: #f3f4f6;
+  color: #374151;
+  border-color: #e5e7eb;
+}
+
+.tremor-badge-blue {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.tremor-badge-emerald {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.tremor-badge-rose {
+  background-color: #fff1f2;
+  color: #be123c;
+  border-color: #fecdd3;
+}
+
+.tremor-badge-amber {
+  background-color: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+:root.dark .tremor-badge-neutral {
+  background-color: rgba(30, 41, 59, 0.7);
+  color: #cbd5e1;
+  border-color: #334155;
+}
+
+:root.dark .tremor-badge-blue {
+  background-color: rgba(30, 58, 138, 0.35);
+  color: #60a5fa;
+  border-color: rgba(30, 64, 175, 0.6);
+}
+
+:root.dark .tremor-badge-emerald {
+  background-color: rgba(6, 78, 59, 0.4);
+  color: #34d399;
+  border-color: rgba(6, 95, 70, 0.6);
+}
+
+:root.dark .tremor-badge-rose {
+  background-color: rgba(136, 19, 55, 0.4);
+  color: #fb7185;
+  border-color: rgba(159, 18, 57, 0.6);
+}
+
+:root.dark .tremor-badge-amber {
+  background-color: rgba(120, 53, 15, 0.4);
+  color: #fbbf24;
+  border-color: rgba(146, 64, 14, 0.6);
+}
+
+/* Global Dark Mode surface/input/table cohesion for legacy utility classes */
+:root.dark .bg-white {
+  background-color: #111827 !important;
+}
+
+:root.dark .bg-slate-50,
+:root.dark .bg-slate-50\/70,
+:root.dark .bg-gray-50 {
+  background-color: #0f172a !important;
+}
+
+:root.dark .border-slate-200,
+:root.dark .border-slate-300,
+:root.dark .border-gray-200,
+:root.dark .border-slate-100 {
+  border-color: #1f2937 !important;
+}
+
+:root.dark .text-slate-900,
+:root.dark .text-gray-900,
+:root.dark .text-slate-800 {
+  color: #f8fafc !important;
+}
+
+:root.dark .text-slate-700,
+:root.dark .text-gray-700,
+:root.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+:root.dark .text-slate-500,
+:root.dark .text-gray-500,
+:root.dark .text-slate-400 {
+  color: #94a3b8 !important;
+}
+
+:root.dark input:not([type='checkbox']):not([type='radio']),
+:root.dark select,
+:root.dark textarea {
+  background-color: #09090b !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+:root.dark tbody tr:hover {
+  background-color: rgba(30, 41, 59, 0.5) !important;
+}

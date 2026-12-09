@@ -143,16 +143,12 @@ export const ProductsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <PackageCheck className="w-5 h-5 text-blue-700" />
-            Master SOP & Bobot Standar Produk
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Referensi bobot tablet standar (mg), toleransi deviasi (%), dan spesifikasi Punch &
-            Die untuk kalkulasi Mass Balance produksi.
+          <h1 className="tremor-page-title">Master Produk & SOP</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Referensi bobot tablet standar, toleransi deviasi, dan spesifikasi Punch & Die
           </p>
         </div>
         {can('MASTER_PRODUCTS', 'create') && (

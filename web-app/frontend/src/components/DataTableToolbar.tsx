@@ -46,7 +46,7 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
   limit = 50,
 }) => {
   return (
-    <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 space-y-2">
+    <div className="p-4 border-b border-gray-200 bg-white space-y-2.5">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -55,12 +55,12 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
         className="flex flex-wrap items-center gap-2 text-xs"
       >
         <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={searchValue}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={searchPlaceholder}
-            className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+            className="tremor-input pl-8 py-1.5 text-xs"
           />
         </div>
         <div className="w-48">
@@ -68,8 +68,8 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
             value={sortBy}
             options={sortOptions}
             onChange={onSortByChange}
-            searchPlaceholder="Pilih kolom urut..."
-            triggerClassName="py-2 text-xs"
+            searchPlaceholder="Pilih urutan..."
+            triggerClassName="py-1.5 text-xs"
           />
         </div>
         <div className="w-36">
@@ -80,39 +80,38 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
               { value: 'ASC', label: 'Terlama / A–Z' },
             ]}
             onChange={(val) => onSortDirChange(val as 'ASC' | 'DESC')}
-            triggerClassName="py-2 text-xs"
+            triggerClassName="py-1.5 text-xs"
           />
         </div>
         {extraFilters}
         <button
           type="submit"
           disabled={loading}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold shadow-sm"
+          className="tremor-btn-primary py-1.5 px-3 text-xs"
         >
           {loading ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
             <ArrowUpDown className="w-3.5 h-3.5" />
           )}
-          Cari & Urutkan
+          Terapkan
         </button>
         {onReset && (searchValue.trim() !== '' || page > 1 || hasActiveFilters) && (
           <button
             type="button"
             disabled={loading}
             onClick={onReset}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+            className="tremor-btn-secondary py-1.5 px-3 text-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
           </button>
         )}
       </form>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-        <span>
-          Menampilkan <strong className="text-slate-700">{shownCount}</strong> dari{' '}
-          <strong className="text-slate-700">{totalCount}</strong> total data (TOP {limit}{' '}
-          server-side • ketik kata kunci spesifik lalu klik tombol Cari & Urutkan).
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+        <span className="tabular-nums">
+          Menampilkan <strong className="text-gray-900">{shownCount}</strong> dari{' '}
+          <strong className="text-gray-900">{totalCount}</strong> baris (maks. {limit}/hal)
         </span>
         {onPageChange && (
           <div className="flex items-center gap-1.5">
@@ -120,12 +119,12 @@ export const DataTableToolbar: React.FC<DataTableToolbarProps> = ({
               type="button"
               disabled={loading || page <= 1}
               onClick={() => onPageChange(page - 1)}
-              className="inline-flex items-center gap-0.5 px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-semibold"
+              className="tremor-btn-secondary py-1 px-2 text-xs disabled:opacity-40"
             >
-              <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              <ChevronLeft className="w-3.5 h-3.5" /> Sebelumnya
             </button>
-            <span className="px-2 tabular-nums font-semibold text-slate-700">
-              Hal {page} / {Math.max(1, totalPages)}
+            <span className="px-2 tabular-nums font-medium text-gray-700">
+              {page} / {Math.max(1, totalPages)}
             </span>
             <button
               type="button"

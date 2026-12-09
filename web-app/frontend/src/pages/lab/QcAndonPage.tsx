@@ -318,26 +318,22 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <ClipboardList className="w-5 h-5 text-blue-700" />
-            Andon Input Sampling QC (Hulu — Luar Lab)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Input lapangan instan (0-tingkat tanpa approval). Koreksi typo Unmatched diajukan
-            Operator untuk persetujuan Supervisor.
+          <h1 className="tremor-page-title">Antrean QC & Quarantine</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Pendaftaran sampel QC dan tinjauan pengecualian hasil lab
           </p>
         </div>
         {unmatchedAlertCount > 0 && (
           <button
             type="button"
             onClick={() => setTab('unmatched')}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-red-600 text-white text-xs font-bold shadow animate-pulse"
+            className="tremor-badge tremor-badge-rose py-1.5 px-3 text-xs font-semibold cursor-pointer"
           >
-            <AlertTriangle className="w-4 h-4" />
-            {unmatchedAlertCount} Unmatched Alert dari Lab
+            <AlertTriangle className="w-3.5 h-3.5" />
+            {unmatchedAlertCount} Perlu Tinjauan
           </button>
         )}
       </div>

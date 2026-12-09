@@ -358,16 +358,12 @@ export const ManualLogbookPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <ProductionStatusBar />
       <div>
-        <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-          <Tablet className="w-5 h-5 text-blue-700" />
-          Digital Logbook Mesin Manual (Ramah Tablet Lantai Produksi)
-        </h1>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Pencatatan parameter mesin non-HMI (Coating Film kenop RPM manual, FBD, Pencampuran,
-          Cetak Manual).
+        <h1 className="tremor-page-title">Digital Logbook Produksi</h1>
+        <p className="tremor-page-subtitle mt-0.5">
+          Pencatatan parameter mesin HMI Basic dan manual di lantai produksi
         </p>
       </div>
 

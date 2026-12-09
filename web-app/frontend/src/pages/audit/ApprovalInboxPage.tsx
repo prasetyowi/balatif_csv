@@ -191,16 +191,13 @@ export const ApprovalInboxPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Inbox className="w-5 h-5 text-blue-700" />
-            Kotak Masuk Approval Bertingkat (Approval Inbox)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Menampilkan antrean persetujuan sesuai otoritas Anda (Approval Level{' '}
-            <strong>{user?.approval_level ?? 0}</strong>). Aturan ALCOA+ anti self-approval aktif.
+          <h1 className="tremor-page-title">Kotak Masuk Persetujuan</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Otoritas Anda: Level <strong>{user?.approval_level ?? 0}</strong> · Pengajuan menunggu
+            keputusan
           </p>
         </div>
         <button
@@ -209,10 +206,29 @@ export const ApprovalInboxPage: React.FC = () => {
             loadInbox(1);
             loadHistory(1);
           }}
-          className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold"
+          className="tremor-btn-secondary"
         >
-          Muat Ulang Antrean
+          Muat Ulang
         </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="tremor-card-padded border-l-4 !border-l-amber-500">
+          <div className="tremor-kpi-label">Menunggu Keputusan</div>
+          <div className="tremor-kpi-value mt-1 text-amber-700 dark:text-amber-400">
+            {totalItems}
+          </div>
+        </div>
+        <div className="tremor-card-padded border-l-4 !border-l-emerald-600">
+          <div className="tremor-kpi-label">Riwayat Keputusan</div>
+          <div className="tremor-kpi-value mt-1 text-emerald-700 dark:text-emerald-400">
+            {totalHistory}
+          </div>
+        </div>
+        <div className="tremor-card-padded border-l-4 !border-l-blue-600">
+          <div className="tremor-kpi-label">Level Otoritas</div>
+          <div className="tremor-kpi-value mt-1">Lv. {user?.approval_level ?? 0}</div>
+        </div>
       </div>
 
       {error && (
@@ -232,10 +248,10 @@ export const ApprovalInboxPage: React.FC = () => {
           Supervisor (Level 1) dan Plant Manager (Level 2).
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
-          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-800">
-              Antrean Menunggu Keputusan Anda ({items.length})
+        <div className="tremor-card overflow-x-auto">
+          <div className="p-4 border-b border-gray-200 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-900">
+              Antrean Persetujuan ({items.length})
             </h2>
           </div>
           <DataTableToolbar

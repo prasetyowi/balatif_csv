@@ -108,16 +108,13 @@ export const AuditTrailsPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <History className="w-5 h-5 text-blue-700" />
-            Immutable Audit Trail (CSV ALCOA+)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
+          <h1 className="tremor-page-title">Audit Trail</h1>
+          <p className="tremor-page-subtitle mt-0.5 flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-emerald-600" />
-            Hanya mendukung INSERT & SELECT — fitur ubah/hapus diblokir permanen di API dan
+            Catatan aktivitas permanen (ALCOA+ · hanya tambah & baca)
             trigger SQL Server.
           </p>
         </div>

@@ -96,22 +96,18 @@ export const HmiCrossCheckPage: React.FC = () => {
   }, [logTypeFilter]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <ProductionStatusBar />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <Activity className="w-5 h-5 text-blue-700" />
-            Cross-Check Log HMI Mesin Produksi (3 Bukti Silang)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Verifikasi silang COUNTER (HMI vs hitungan manual), ALARM_HISTORY (korelasi limbah
-            reject), dan AUDIT_CONTROL (bongkar-pasang punch & die / line clearance).
+          <h1 className="tremor-page-title">Cross-Check Log HMI</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Verifikasi silang counter mesin, alarm, dan audit kontrol produksi
           </p>
         </div>
-        <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer shadow-sm">
+        <label className="tremor-btn-primary cursor-pointer">
           <Upload className="w-4 h-4" />
-          <span>{uploading ? 'Mengimpor CSV/TXT...' : 'Upload Export USB HMI (CSV/TXT)'}</span>
+          <span>{uploading ? 'Mengimpor...' : 'Impor USB HMI'}</span>
           <input
             type="file"
             accept=".csv,.txt,text/csv,text/plain"

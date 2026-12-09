@@ -133,7 +133,7 @@ export const ProductionStatusBar: React.FC = () => {
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+    <div className="tremor-card overflow-hidden">
       <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
           {online ? (

@@ -174,16 +174,12 @@ export const PermissionsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-blue-700" />
-            Matriks Hak Akses (Role & Granular Menu 3 Tingkat)
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Konfigurasi izin View, Create, Edit, Delete, Approve, Export per Menu, Sub Menu, dan
-            Detail Sub Menu. Divalidasi langsung oleh middleware backend.
+          <h1 className="tremor-page-title">Matriks Hak Akses</h1>
+          <p className="tremor-page-subtitle mt-0.5">
+            Pengaturan izin View, Create, Edit, Delete, Approve, dan Export per role
           </p>
         </div>
         <div className="flex items-center gap-2">

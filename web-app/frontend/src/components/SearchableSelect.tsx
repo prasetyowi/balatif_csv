@@ -212,7 +212,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
       {open && (
         <div
           onKeyDown={handleKeyDown}
-          className="absolute z-50 mt-1 w-full min-w-[220px] bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden"
+          className="absolute z-50 mt-1 w-full min-w-[220px] bg-white dark:bg-slate-900 rounded-lg border border-gray-200 dark:border-slate-800 shadow-sm overflow-hidden"
         >
           <div className="p-2 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
