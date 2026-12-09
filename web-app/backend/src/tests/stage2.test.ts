@@ -50,8 +50,9 @@ async function run() {
     const spvToken = spvLogin.data.token;
 
     const spvUsers = await reqJson(baseUrl, 'GET', '/api/users', undefined, spvToken);
-    assert.strictEqual(spvUsers.status, 200);
-    assert(spvUsers.data.data.every((u: any) => u.security_level <= 2));
+    assert.strictEqual(spvUsers.status, 403);
+    const itUsers = await reqJson(baseUrl, 'GET', '/api/users', undefined, itToken);
+    assert.strictEqual(itUsers.status, 200);
 
     const rolesRes = await reqJson(baseUrl, 'GET', '/api/users/roles', undefined, itToken);
     const spvRole = rolesRes.data.data.find((r: any) => r.role_code === 'SUPERVISOR');

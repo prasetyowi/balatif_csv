@@ -3,6 +3,7 @@ import { GitMerge, Plus, Shield, UserCheck, Users } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { formatDateTime } from '../../lib/datetime';
 import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { PasswordInput } from '../../components/PasswordInput';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { useAuth } from '../../context/AuthContext';
 import { RoleRecord } from '../../types';
@@ -22,6 +23,8 @@ interface UserRow {
   supervisor_id: string | null;
   supervisor_name: string | null;
   is_active: boolean | number;
+  must_change_password?: boolean | number;
+  password_changed_at?: string | null;
 }
 
 export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
@@ -49,6 +52,9 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
   const [message, setMessage] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
+  const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetReason, setResetReason] = useState('');
 
   const [form, setForm] = useState({
     username: '',
@@ -62,6 +68,7 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
     approval_level: 0 as 0 | 1 | 2,
     supervisor_id: '',
     is_active: true,
+    reason_for_change: '',
   });
 
   useEffect(() => {
@@ -160,6 +167,7 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
       approval_level: 0,
       supervisor_id: '',
       is_active: true,
+      reason_for_change: '',
     });
     setShowModal(true);
   };
@@ -178,6 +186,7 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
       approval_level: u.approval_level,
       supervisor_id: u.supervisor_id ?? '',
       is_active: Boolean(u.is_active),
+      reason_for_change: '',
     });
     setShowModal(true);
   };
@@ -201,11 +210,12 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
       if (form.password) payload.password = form.password;
 
       if (editing) {
+        payload.reason_for_change = form.reason_for_change;
         await apiFetch(`/api/users/${editing.mst_users_id}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        setMessage(`Akun personal ${editing.username} berhasil diperbarui.`);
+        setMessage(`Akun personal ${editing.username} diperbarui.`);
       } else {
         payload.username = form.username;
         payload.password = form.password;
@@ -213,9 +223,34 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setMessage(`Akun personal ${form.username} berhasil dibuat.`);
+        setMessage(`Akun personal ${form.username} dibuat.`);
       }
       setShowModal(false);
+      loadData();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setError('');
+    setMessage('');
+    try {
+      await apiFetch(`/api/users/${resetTarget.mst_users_id}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({
+          temporary_password: resetPassword,
+          reason_for_change: resetReason,
+        }),
+      });
+      setMessage(
+        `Password ${resetTarget.username} direset. Pengguna wajib mengganti password saat login berikutnya.`
+      );
+      setResetTarget(null);
+      setResetPassword('');
+      setResetReason('');
       loadData();
     } catch (err) {
       setError((err as Error).message);
@@ -320,6 +355,7 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                 <th className="py-3 px-4">Security Lv</th>
                 <th className="py-3 px-4">Approval Lv</th>
                 <th className="py-3 px-4">Atasan Langsung</th>
+                <th className="py-3 px-4">Terakhir Ubah Password</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
@@ -365,6 +401,9 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                   <td className="py-3 px-4 text-xs text-slate-600">
                     {u.supervisor_name || '-'}
                   </td>
+                  <td className="py-3 px-4 text-xs text-slate-600 tabular-nums">
+                    {u.password_changed_at ? formatDateTime(u.password_changed_at) : '-'}
+                  </td>
                   <td className="py-3 px-4">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
@@ -376,15 +415,28 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                       {u.is_active ? 'Aktif' : 'Nonaktif'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                     {can('MASTER_USERS', 'edit') && (
-                      <button
-                        type="button"
-                        onClick={() => openEdit(u)}
-                        className="px-3 py-1 rounded border border-slate-300 hover:bg-slate-100 text-xs font-medium text-slate-700"
-                      >
-                        Edit
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(u)}
+                          className="tremor-btn-secondary py-1 px-2 text-xs"
+                        >
+                          Ubah Data
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetTarget(u);
+                            setResetPassword('');
+                            setResetReason('');
+                          }}
+                          className="tremor-btn-secondary py-1 px-2 text-xs text-amber-700 dark:text-amber-400"
+                        >
+                          Reset Password
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>
@@ -550,18 +602,18 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                   className="w-full px-3 py-2 rounded-lg border border-slate-300"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {editing ? 'Password Baru (opsional)' : 'Password'}
-                </label>
-                <input
-                  type="password"
-                  required={!editing}
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
-                />
-              </div>
+              {!editing && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Password
+                  </label>
+                  <PasswordInput
+                    required
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
                 <SearchableSelect
@@ -672,6 +724,21 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                   Akun Aktif
                 </label>
               </div>
+              {editing && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Alasan Perubahan (Reason for Change) *
+                  </label>
+                  <input
+                    required
+                    minLength={5}
+                    value={form.reason_for_change}
+                    onChange={(e) => setForm({ ...form, reason_for_change: e.target.value })}
+                    placeholder="Contoh: Mutasi jabatan ke Supervisor QC"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -687,6 +754,59 @@ export const UsersPage: React.FC<{ initialTab?: 'list' | 'approvals' }> = ({
                 className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold"
               >
                 Simpan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleResetPassword}
+            className="tremor-card max-w-md w-full p-6 space-y-4"
+          >
+            <h2 className="text-base font-semibold text-gray-900 dark:text-slate-50">
+              Reset Password: {resetTarget.username}
+            </h2>
+            <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg p-3">
+              Pengguna akan diminta mengganti password sementara ini saat login berikutnya.
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 dark:text-slate-300 mb-1">
+                Password Sementara *
+              </label>
+              <PasswordInput
+                required
+                minLength={8}
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                placeholder="Min. 8 karakter (huruf besar/kecil, angka, simbol)"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 dark:text-slate-300 mb-1">
+                Alasan Reset Password *
+              </label>
+              <input
+                required
+                minLength={5}
+                value={resetReason}
+                onChange={(e) => setResetReason(e.target.value)}
+                placeholder="Contoh: Pengguna lupa password"
+                className="tremor-input"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="tremor-btn-secondary"
+              >
+                Batal
+              </button>
+              <button type="submit" className="tremor-btn-primary">
+                Reset Password
               </button>
             </div>
           </form>

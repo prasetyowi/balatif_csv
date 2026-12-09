@@ -61,6 +61,8 @@ router.post('/login', async (req: Request, res: Response) => {
       security_level: 1 | 2 | 3;
       approval_level: 0 | 1 | 2;
       supervisor_id: string | null;
+      must_change_password?: number | boolean;
+      password_changed_at?: string | null;
       is_active: number | boolean;
     }>(
       `SELECT u.*, r.role_code, r.role_name
@@ -144,6 +146,8 @@ router.post('/login', async (req: Request, res: Response) => {
         security_level: Number(user.security_level),
         approval_level: Number(user.approval_level),
         supervisor_id: user.supervisor_id,
+        must_change_password: Boolean(user.must_change_password),
+        password_changed_at: user.password_changed_at ?? null,
         is_active: Boolean(user.is_active),
       },
       menus: menus.tree,

@@ -52,10 +52,15 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       security_level INTEGER NOT NULL CHECK (security_level IN (1, 2, 3)),
       approval_level INTEGER NOT NULL DEFAULT 0 CHECK (approval_level IN (0, 1, 2)),
       supervisor_id TEXT NULL REFERENCES mst_users(mst_users_id),
+      pin_salt TEXT NULL,
+      pin_hash_sha256 TEXT NULL,
+      must_change_password INTEGER NOT NULL DEFAULT 0,
+      password_changed_at TEXT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
       last_login_at TEXT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
+      updated_by TEXT NULL,
       CHECK (LOWER(username) NOT IN ('admin', 'administrator', 'root', 'superuser', 'shared', 'generic'))
     );
 
@@ -334,7 +339,8 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
         'CREATE', 'UPDATE', 'DELETE',
         'APPROVE', 'REJECT',
         'INGEST_PDF', 'RECONCILE', 'REQUEST_REMATCH', 'RELEASE_BATCH', 'HMI_SYNC', 'EXPORT',
-        'DIGITAL_LOGBOOK', 'RECORD_MASS_BALANCE', 'HMI_USB_IMPORT', 'OFFLINE_LOGIN'
+        'DIGITAL_LOGBOOK', 'RECORD_MASS_BALANCE', 'HMI_USB_IMPORT', 'OFFLINE_LOGIN',
+        'USER_PASSWORD_CHANGED', 'USER_PROFILE_UPDATED', 'USER_PASSWORD_RESET'
       )),
       entity_type TEXT NOT NULL,
       entity_id TEXT NULL,

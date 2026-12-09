@@ -21,6 +21,8 @@ export interface AuthUser {
   security_level: 1 | 2 | 3;
   approval_level: 0 | 1 | 2;
   supervisor_id: string | null;
+  must_change_password?: boolean;
+  password_changed_at?: string | null;
   is_active: boolean;
 }
 

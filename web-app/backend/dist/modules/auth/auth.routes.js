@@ -108,6 +108,8 @@ router.post('/login', async (req, res) => {
                 security_level: Number(user.security_level),
                 approval_level: Number(user.approval_level),
                 supervisor_id: user.supervisor_id,
+                must_change_password: Boolean(user.must_change_password),
+                password_changed_at: user.password_changed_at ?? null,
                 is_active: Boolean(user.is_active),
             },
             menus: menus.tree,

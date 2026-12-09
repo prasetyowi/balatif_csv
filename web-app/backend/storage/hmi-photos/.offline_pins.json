@@ -6,10 +6,10 @@
     "updated_at": "2026-12-08 22:38:13.848"
   },
   "budi.qc": {
-    "pin_salt": "f9e824ea-0396-4d24-9f21-2d5555e1de52",
-    "pin_hash_sha256": "29b188d1917b2a1855d1a037a9829e70fb76856a30a09588e4aac37ab8151bc0",
-    "expires_at": "2026-12-23T14:18:46.711Z",
-    "updated_at": "2026-12-09 21:18:46.770"
+    "pin_salt": "8987fb6e-1568-407c-a7da-e49e6a9434b8",
+    "pin_hash_sha256": "6b058bfe9a7e61e656729c700ba038f8283af8d34e038b20adcc4cf60d6239a8",
+    "expires_at": "2026-12-23T15:22:30.046Z",
+    "updated_at": "2026-12-09 22:22:30.073"
   },
   "siti.lab": {
     "pin_salt": "64a7aa6f-2e06-4b23-b990-32642ec2bd87",
@@ -28,5 +28,11 @@
     "pin_hash_sha256": "fa3f770bb796deb970626056a879bc997c309df505777dbb073462315fb13248",
     "expires_at": "2026-12-23T14:31:11.511Z",
     "updated_at": "2026-12-09 21:31:11.544"
+  },
+  "agus.it": {
+    "pin_salt": "8c7daaae-bb9c-4b8c-a6e7-a82fad720593",
+    "pin_hash_sha256": "0cdb1a72309e63f14381a59887d24434d32e1e085666886ce716b6dba800b143",
+    "expires_at": "2026-12-23T15:20:41.744Z",
+    "updated_at": "2026-12-09 22:20:41.815"
   }
 }

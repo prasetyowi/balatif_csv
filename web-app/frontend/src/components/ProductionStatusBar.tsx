@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { PasswordInput } from './PasswordInput';
 import {
   getSyncQueueItems,
   refreshOfflineProductionBundle,
@@ -329,13 +330,11 @@ export const ProductionStatusBar: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Password / PIN Produksi
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   value={shiftPassword}
                   onChange={(e) => setShiftPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
                 />
               </div>
               <div>

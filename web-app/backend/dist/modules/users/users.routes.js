@@ -3,6 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.validatePasswordComplexity = validatePasswordComplexity;
+const crypto_1 = __importDefault(require("crypto"));
 const express_1 = require("express");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const zod_1 = require("zod");
@@ -12,6 +14,36 @@ const rbac_1 = require("../../middleware/rbac");
 const auditService_1 = require("../trails/auditService");
 const time_1 = require("../../utils/time");
 const router = (0, express_1.Router)();
+function requireSecurityLevel3(req, res, next) {
+    if (!req.user || Number(req.user.security_level) < 3) {
+        res.status(403).json({
+            error: 'Akses ditolak: hanya pengguna Security Level 3 yang dapat mengelola data pengguna',
+        });
+        return;
+    }
+    next();
+}
+function validatePasswordComplexity(pw) {
+    if (pw.length < 8)
+        return 'Password minimal 8 karakter';
+    if (!/[A-Z]/.test(pw))
+        return 'Password wajib mengandung minimal 1 huruf besar';
+    if (!/[a-z]/.test(pw))
+        return 'Password wajib mengandung minimal 1 huruf kecil';
+    if (!/[0-9]/.test(pw))
+        return 'Password wajib mengandung minimal 1 angka';
+    if (!/[^A-Za-z0-9]/.test(pw))
+        return 'Password wajib mengandung minimal 1 karakter khusus';
+    return null;
+}
+function buildOfflinePinHash(password) {
+    const pin_salt = crypto_1.default.randomUUID();
+    const pin_hash_sha256 = crypto_1.default
+        .createHash('sha256')
+        .update(`${pin_salt}:${password}`)
+        .digest('hex');
+    return { pin_salt, pin_hash_sha256 };
+}
 const createUserSchema = zod_1.z.object({
     username: zod_1.z.string().min(3).max(80),
     full_name: zod_1.z.string().min(2).max(150),
@@ -28,14 +60,94 @@ const createUserSchema = zod_1.z.object({
 const updateUserSchema = zod_1.z.object({
     full_name: zod_1.z.string().min(2).max(150).optional(),
     email: zod_1.z.string().email().max(150).optional(),
-    password: zod_1.z.string().min(6).max(128).optional(),
     role_id: zod_1.z.string().uuid().optional(),
+    role: zod_1.z.string().min(2).max(50).optional(),
     department: zod_1.z.enum(['QC', 'LAB', 'PRODUKSI', 'QA', 'IT']).optional(),
     job_title: zod_1.z.string().min(2).max(100).optional(),
     security_level: zod_1.z.union([zod_1.z.literal(1), zod_1.z.literal(2), zod_1.z.literal(3)]).optional(),
     approval_level: zod_1.z.union([zod_1.z.literal(0), zod_1.z.literal(1), zod_1.z.literal(2)]).optional(),
     supervisor_id: zod_1.z.string().uuid().nullable().optional(),
     is_active: zod_1.z.boolean().optional(),
+    reason_for_change: zod_1.z.string().min(5, 'Alasan perubahan wajib diisi minimal 5 karakter').max(500),
+});
+const changePasswordSchema = zod_1.z.object({
+    current_password: zod_1.z.string().min(1, 'Password lama wajib diisi'),
+    new_password: zod_1.z.string().min(8).max(128),
+    confirm_password: zod_1.z.string().min(1),
+});
+const resetPasswordSchema = zod_1.z.object({
+    temporary_password: zod_1.z.string().min(8).max(128),
+    reason_for_change: zod_1.z.string().min(5, 'Alasan reset password wajib diisi minimal 5 karakter').max(500),
+});
+router.post('/change-password', auth_1.requireAuth, async (req, res) => {
+    try {
+        const parsed = changePasswordSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ error: 'Input ganti password tidak valid', details: parsed.error.flatten() });
+            return;
+        }
+        const { current_password, new_password, confirm_password } = parsed.data;
+        if (new_password !== confirm_password) {
+            res.status(400).json({ error: 'Konfirmasi password baru tidak cocok' });
+            return;
+        }
+        if (new_password === current_password) {
+            res.status(400).json({ error: 'Password baru tidak boleh sama dengan password lama' });
+            return;
+        }
+        const complexityErr = validatePasswordComplexity(new_password);
+        if (complexityErr) {
+            res.status(400).json({ error: complexityErr });
+            return;
+        }
+        const db = await (0, database_1.getDb)();
+        const userRow = await db.queryOne(`SELECT mst_users_id, username, password_hash FROM mst_users WHERE mst_users_id = @id`, { id: req.user.mst_users_id });
+        if (!userRow) {
+            res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+            return;
+        }
+        const matched = await bcryptjs_1.default.compare(current_password, userRow.password_hash);
+        if (!matched) {
+            res.status(400).json({ error: 'Password lama tidak sesuai' });
+            return;
+        }
+        const passwordHash = await bcryptjs_1.default.hash(new_password, 10);
+        const { pin_salt, pin_hash_sha256 } = buildOfflinePinHash(new_password);
+        const now = (0, time_1.formatWibTimestamp)();
+        await (0, database_1.withTransaction)(async (tx) => {
+            await tx.execute(`UPDATE mst_users
+         SET password_hash = @pw,
+             pin_salt = @salt,
+             pin_hash_sha256 = @pinHash,
+             must_change_password = 0,
+             password_changed_at = @now,
+             updated_at = @now,
+             updated_by = @uname
+         WHERE mst_users_id = @id`, {
+                id: userRow.mst_users_id,
+                pw: passwordHash,
+                salt: pin_salt,
+                pinHash: pin_hash_sha256,
+                now,
+                uname: userRow.username,
+            });
+            await (0, auditService_1.recordAudit)({
+                actor_user_id: req.user.mst_users_id,
+                actor_username: req.user.username,
+                actor_role: req.user.role_code,
+                ip_address: req.clientIp || '127.0.0.1',
+                module_name: 'USER_SECURITY',
+                action_type: 'USER_PASSWORD_CHANGED',
+                entity_type: 'USER',
+                entity_id: userRow.username,
+                notes: `Pengguna ${userRow.username} mengganti password mandiri`,
+            }, tx);
+        });
+        res.json({ ok: true, must_change_password: false, password_changed_at: now });
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 router.get('/roles', auth_1.requireAuth, async (_req, res) => {
     try {
@@ -48,12 +160,25 @@ router.get('/roles', auth_1.requireAuth, async (_req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
-router.get('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_USERS', 'view'), async (req, res) => {
+router.get('/', auth_1.requireAuth, requireSecurityLevel3, (0, rbac_1.requireMenuPermission)('MASTER_USERS', 'view'), async (req, res) => {
     try {
         const db = await (0, database_1.getDb)();
         const dt = (0, database_1.parseDataTableQuery)(req.query, 'created_at', 'ASC', 50, 200);
         const where = ['u.security_level <= @maxSecurityLevel'];
         const params = { maxSecurityLevel: req.user.security_level };
+        if (req.query.role) {
+            where.push('UPPER(r.role_code) = UPPER(@roleFilter)');
+            params.roleFilter = String(req.query.role).trim();
+        }
+        if (req.query.is_active !== undefined && req.query.is_active !== '') {
+            const activeFlag = String(req.query.is_active).toLowerCase();
+            if (activeFlag === 'true' || activeFlag === '1') {
+                where.push('u.is_active = 1');
+            }
+            else if (activeFlag === 'false' || activeFlag === '0') {
+                where.push('u.is_active = 0');
+            }
+        }
         if (dt.search) {
             where.push(`(LOWER(u.full_name) LIKE LOWER(@q)
             OR LOWER(u.username) LIKE LOWER(@q)
@@ -77,7 +202,8 @@ router.get('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_US
                     r.role_code, r.role_name, u.department, u.job_title,
                     u.security_level, u.approval_level, u.supervisor_id,
                     sup.full_name AS supervisor_name, sup.username AS supervisor_username,
-                    u.is_active, u.last_login_at, u.created_at`,
+                    u.is_active, u.must_change_password, u.password_changed_at,
+                    u.last_login_at, u.created_at, u.updated_at, u.updated_by`,
             fromWhereSql: `FROM mst_users u
                        INNER JOIN mst_roles r ON r.mst_roles_id = u.role_id
                        LEFT JOIN mst_users sup ON sup.mst_users_id = u.supervisor_id
@@ -164,25 +290,45 @@ router.post('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_U
         res.status(500).json({ error: err.message });
     }
 });
-router.put('/:id', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_USERS', 'edit'), async (req, res) => {
+router.put('/:id', auth_1.requireAuth, requireSecurityLevel3, (0, rbac_1.requireMenuPermission)('MASTER_USERS', 'edit'), async (req, res) => {
     try {
         const userId = String(req.params.id);
         const parsed = updateUserSchema.safeParse(req.body);
         if (!parsed.success) {
-            res.status(400).json({ error: 'Payload update tidak valid', details: parsed.error.flatten() });
+            res.status(400).json({ error: 'Payload update tidak valid (reason_for_change wajib min. 5 karakter)', details: parsed.error.flatten() });
+            return;
+        }
+        const d = parsed.data;
+        if (userId === req.user.mst_users_id && d.is_active === false) {
+            res.status(400).json({ error: 'Admin tidak dapat menonaktifkan akunnya sendiri' });
             return;
         }
         const db = await (0, database_1.getDb)();
-        const existing = await db.queryOne(`SELECT mst_users_id, username, full_name, email, role_id, department, job_title,
-                security_level, approval_level, supervisor_id, is_active
-         FROM mst_users WHERE mst_users_id = @id`, { id: userId });
+        const existing = await db.queryOne(`SELECT u.mst_users_id, u.username, u.full_name, u.email, u.role_id, r.role_code,
+                u.department, u.job_title, u.security_level, u.approval_level, u.supervisor_id, u.is_active
+         FROM mst_users u
+         INNER JOIN mst_roles r ON r.mst_roles_id = u.role_id
+         WHERE u.mst_users_id = @id`, { id: userId });
         if (!existing) {
             res.status(404).json({ error: 'Pengguna tidak ditemukan' });
             return;
         }
-        const d = parsed.data;
+        let resolvedRoleId = d.role_id;
+        if (!resolvedRoleId && d.role) {
+            const roleRow = await db.queryOne(`SELECT mst_roles_id FROM mst_roles WHERE UPPER(role_code) = UPPER(@rc)`, { rc: d.role.trim() });
+            if (!roleRow) {
+                res.status(400).json({ error: `Role '${d.role}' tidak ditemukan` });
+                return;
+            }
+            resolvedRoleId = roleRow.mst_roles_id;
+        }
+        const now = (0, time_1.formatWibTimestamp)();
         const updates = [];
-        const params = { id: userId, updated_at: (0, time_1.formatWibTimestamp)() };
+        const params = {
+            id: userId,
+            updated_at: now,
+            updated_by: req.user.username,
+        };
         const assign = (col, val) => {
             if (val !== undefined) {
                 updates.push(`${col} = @${col}`);
@@ -191,7 +337,7 @@ router.put('/:id', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER
         };
         assign('full_name', d.full_name?.trim());
         assign('email', d.email?.trim());
-        assign('role_id', d.role_id);
+        assign('role_id', resolvedRoleId);
         assign('department', d.department);
         assign('job_title', d.job_title?.trim());
         assign('security_level', d.security_level);
@@ -200,14 +346,23 @@ router.put('/:id', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER
             assign('supervisor_id', d.supervisor_id);
         if (d.is_active !== undefined)
             assign('is_active', d.is_active ? 1 : 0);
-        if (d.password) {
-            assign('password_hash', await bcryptjs_1.default.hash(d.password, 10));
-        }
         if (updates.length === 0) {
             res.json({ ok: true, mst_users_id: userId });
             return;
         }
         updates.push('updated_at = @updated_at');
+        updates.push('updated_by = @updated_by');
+        const sanitizedAfter = {
+            full_name: d.full_name?.trim() ?? existing.full_name,
+            email: d.email?.trim() ?? existing.email,
+            role_id: resolvedRoleId ?? existing.role_id,
+            department: d.department ?? existing.department,
+            job_title: d.job_title?.trim() ?? existing.job_title,
+            security_level: d.security_level ?? existing.security_level,
+            approval_level: d.approval_level ?? existing.approval_level,
+            is_active: d.is_active !== undefined ? (d.is_active ? 1 : 0) : existing.is_active,
+            reason_for_change: d.reason_for_change.trim(),
+        };
         await (0, database_1.withTransaction)(async (tx) => {
             await tx.execute(`UPDATE mst_users SET ${updates.join(', ')} WHERE mst_users_id = @id`, params);
             await (0, auditService_1.recordAudit)({
@@ -216,15 +371,76 @@ router.put('/:id', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER
                 actor_role: req.user.role_code,
                 ip_address: req.clientIp || '127.0.0.1',
                 module_name: 'MASTER_USERS',
-                action_type: 'UPDATE',
+                action_type: 'USER_PROFILE_UPDATED',
                 entity_type: 'mst_users',
                 entity_id: userId,
                 old_values: existing,
-                new_values: d,
-                notes: `Update profil/otoritas akun ${existing.username}`,
+                new_values: sanitizedAfter,
+                notes: `Update profil ${existing.username}: ${d.reason_for_change.trim()}`,
             }, tx);
         });
         res.json({ ok: true, mst_users_id: userId });
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+router.post('/:id/reset-password', auth_1.requireAuth, requireSecurityLevel3, (0, rbac_1.requireMenuPermission)('MASTER_USERS', 'edit'), async (req, res) => {
+    try {
+        const userId = String(req.params.id);
+        const parsed = resetPasswordSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ error: 'Password sementara dan alasan reset wajib diisi', details: parsed.error.flatten() });
+            return;
+        }
+        const complexityErr = validatePasswordComplexity(parsed.data.temporary_password);
+        if (complexityErr) {
+            res.status(400).json({ error: complexityErr });
+            return;
+        }
+        const db = await (0, database_1.getDb)();
+        const target = await db.queryOne(`SELECT mst_users_id, username FROM mst_users WHERE mst_users_id = @id`, { id: userId });
+        if (!target) {
+            res.status(404).json({ error: 'Pengguna tidak ditemukan' });
+            return;
+        }
+        const passwordHash = await bcryptjs_1.default.hash(parsed.data.temporary_password, 10);
+        const { pin_salt, pin_hash_sha256 } = buildOfflinePinHash(parsed.data.temporary_password);
+        const now = (0, time_1.formatWibTimestamp)();
+        await (0, database_1.withTransaction)(async (tx) => {
+            await tx.execute(`UPDATE mst_users
+           SET password_hash = @pw,
+               pin_salt = @salt,
+               pin_hash_sha256 = @pinHash,
+               must_change_password = 1,
+               password_changed_at = @now,
+               updated_at = @now,
+               updated_by = @uname
+           WHERE mst_users_id = @id`, {
+                id: userId,
+                pw: passwordHash,
+                salt: pin_salt,
+                pinHash: pin_hash_sha256,
+                now,
+                uname: req.user.username,
+            });
+            await (0, auditService_1.recordAudit)({
+                actor_user_id: req.user.mst_users_id,
+                actor_username: req.user.username,
+                actor_role: req.user.role_code,
+                ip_address: req.clientIp || '127.0.0.1',
+                module_name: 'MASTER_USERS',
+                action_type: 'USER_PASSWORD_RESET',
+                entity_type: 'USER',
+                entity_id: target.username,
+                new_values: {
+                    must_change_password: true,
+                    reason_for_change: parsed.data.reason_for_change.trim(),
+                },
+                notes: `Reset password ${target.username} oleh ${req.user.username}: ${parsed.data.reason_for_change.trim()}`,
+            }, tx);
+        });
+        res.json({ ok: true, username: target.username, must_change_password: true });
     }
     catch (err) {
         res.status(500).json({ error: err.message });

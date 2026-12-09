@@ -67,11 +67,14 @@ export async function requireAuth(
       security_level: 1 | 2 | 3;
       approval_level: 0 | 1 | 2;
       supervisor_id: string | null;
+      must_change_password?: number | boolean;
+      password_changed_at?: string | null;
       is_active: number | boolean;
     }>(
       `SELECT u.mst_users_id, u.username, u.full_name, u.email, u.role_id,
               r.role_code, r.role_name, u.department, u.job_title,
-              u.security_level, u.approval_level, u.supervisor_id, u.is_active
+              u.security_level, u.approval_level, u.supervisor_id,
+              u.must_change_password, u.password_changed_at, u.is_active
        FROM mst_users u
        INNER JOIN mst_roles r ON r.mst_roles_id = u.role_id
        WHERE u.mst_users_id = @id`,
@@ -96,6 +99,8 @@ export async function requireAuth(
       security_level: Number(userRow.security_level) as 1 | 2 | 3,
       approval_level: Number(userRow.approval_level) as 0 | 1 | 2,
       supervisor_id: userRow.supervisor_id,
+      must_change_password: Boolean(userRow.must_change_password),
+      password_changed_at: userRow.password_changed_at ?? null,
       is_active: Boolean(userRow.is_active),
     };
     next();

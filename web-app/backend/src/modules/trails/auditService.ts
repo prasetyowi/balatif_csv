@@ -22,7 +22,10 @@ export type AuditActionType =
   | 'DIGITAL_LOGBOOK'
   | 'RECORD_MASS_BALANCE'
   | 'HMI_USB_IMPORT'
-  | 'OFFLINE_LOGIN';
+  | 'OFFLINE_LOGIN'
+  | 'USER_PASSWORD_CHANGED'
+  | 'USER_PROFILE_UPDATED'
+  | 'USER_PASSWORD_RESET';
 
 export interface AuditLogInput {
   actor_user_id?: string | null;

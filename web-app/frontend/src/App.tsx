@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -36,18 +37,38 @@ const ProtectedRoute: React.FC<{
 };
 
 const AppRoutes: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, refreshSession, logout } = useAuth();
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-900 text-white text-sm">
-        Memuat sesi autentikasi CSV Balatif...
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-gray-700 dark:text-slate-200 text-sm">
+        Memuat sesi autentikasi...
       </div>
     );
   }
 
   if (!user) {
     return <LoginPage />;
+  }
+
+  if (user.must_change_password) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4">
+        <ChangePasswordModal
+          open
+          forced
+          username={user.username}
+          onSuccess={() => refreshSession()}
+        />
+        <button
+          type="button"
+          onClick={logout}
+          className="mt-4 text-xs text-gray-500 hover:text-gray-800 dark:text-slate-400 dark:hover:text-slate-200 underline"
+        >
+          Keluar dari akun ini
+        </button>
+      </div>
+    );
   }
 
   return (

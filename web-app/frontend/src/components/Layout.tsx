@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { apiFetch } from '../lib/api';
 import { formatNowWibDateTime } from '../lib/datetime';
 import { getPendingSyncItems, syncPendingQueue } from '../lib/offlineDb';
@@ -87,6 +88,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [syncingOffline, setSyncingOffline] = useState(false);
+  const [changePwOpen, setChangePwOpen] = useState(false);
 
   useEffect(() => {
     const refreshPending = () => {
@@ -174,6 +176,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   };
 
   const renderLevel2 = (l2: MenuNode) => {
+    if (l2.menu_code === 'MASTER_USERS' && (user?.security_level ?? 0) < 3) {
+      return null;
+    }
     const hasChildren = l2.children && l2.children.length > 0;
     const isActive =
       location.pathname === l2.route_path ||
@@ -318,14 +323,24 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </div>
           </div>
         )}
-        <button
-          type="button"
-          onClick={logout}
-          className="tremor-btn-secondary w-full text-xs text-gray-700 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Keluar</span>
-        </button>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => setChangePwOpen(true)}
+            className="tremor-btn-secondary flex-1 text-xs py-1.5"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Ganti Password</span>
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            className="tremor-btn-secondary text-xs py-1.5 text-gray-700 hover:text-rose-700 hover:border-rose-200 hover:bg-rose-50"
+            title="Keluar"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -412,6 +427,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           {children}
         </main>
       </div>
+      <ChangePasswordModal
+        open={changePwOpen}
+        username={user?.username}
+        onClose={() => setChangePwOpen(false)}
+      />
     </div>
   );
 };

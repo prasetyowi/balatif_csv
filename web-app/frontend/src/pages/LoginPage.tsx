@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, Moon, ShieldCheck, Sun, UserCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { PasswordInput } from '../components/PasswordInput';
 
 const DEMO_ACCOUNTS = [
   { username: 'budi.qc', label: 'Operator QC' },
@@ -90,17 +91,13 @@ export const LoginPage: React.FC = () => {
 
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">Kata Sandi</label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                required
-                className="tremor-input pl-9"
-              />
-            </div>
+            <PasswordInput
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              required
+              leftIcon={<Lock className="w-4 h-4" />}
+            />
           </div>
 
           <button type="submit" disabled={submitting} className="tremor-btn-primary w-full py-2.5">

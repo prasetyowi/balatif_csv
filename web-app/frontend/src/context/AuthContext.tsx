@@ -20,6 +20,7 @@ interface AuthContextValue {
   switchOfflineUser: (username: string, password: string, shift?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshMenus: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   can: (menuCode: string, action: PermissionAction) => boolean;
 }
 
@@ -209,7 +210,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider
-      value={{ user, menus, flatMenus, loading, login, switchOfflineUser, logout, refreshMenus, can }}
+      value={{
+        user,
+        menus,
+        flatMenus,
+        loading,
+        login,
+        switchOfflineUser,
+        logout,
+        refreshMenus,
+        refreshSession: loadSession,
+        can,
+      }}
     >
       {children}
     </AuthContext.Provider>
