@@ -1,0 +1,24 @@
+{
+  "template_code": "jasco_p2000",
+  "brand_model": "JASCO P-2000 Polarimeter",
+  "instrument_type": "JASCO P-2000",
+  "signature": {
+    "all_of": ["[Data Information]", "Model Name", "Serial No."]
+  },
+  "extraction_mode": "mixed_plugin",
+  "date_formats": ["%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"],
+  "field_rules": {
+    "sample_name": "Sample name",
+    "instrument_model": "Model Name",
+    "instrument_serial_no": "Serial No.",
+    "analyst_name": "Username",
+    "analyzed_at": "Creation Date",
+    "method_name": "Parameter file"
+  },
+  "parameter_rules": [
+    { "param_name": "Specific O.R.", "label": "Specific O.R.", "unit": "deg", "is_primary": true },
+    { "param_name": "Concentration", "label": "Concentration", "unit": "w/v%", "is_primary": false },
+    { "param_name": "Path Length", "label": "Path Length", "unit": "mm", "is_primary": false },
+    { "param_name": "Temperature", "label": "Temperature", "unit": "C", "is_primary": false }
+  ]
+}

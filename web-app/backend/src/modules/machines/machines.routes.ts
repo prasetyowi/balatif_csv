@@ -25,6 +25,8 @@ const machineSchema = z.object({
   pic_user_id: z.string().uuid().nullable().optional(),
   watch_folder_path: z.string().max(500).nullable().optional(),
   hmi_connection_config: z.string().nullable().optional(),
+  serial_number: z.string().max(80).nullable().optional(),
+  pdf_template_code: z.string().max(50).nullable().optional(),
   is_active: z.boolean().optional().default(true),
 });
 
@@ -218,6 +220,8 @@ router.post(
           pic_user_id: d.pic_user_id ?? null,
           watch_folder_path: d.watch_folder_path ?? null,
           hmi_connection_config: d.hmi_connection_config ?? null,
+          serial_number: d.serial_number ? d.serial_number.trim() : null,
+          pdf_template_code: d.pdf_template_code ? d.pdf_template_code.trim() : null,
           is_active: d.is_active ? 1 : 0,
           created_at: now,
           updated_at: now,
@@ -313,6 +317,8 @@ router.put(
       if (d.pic_user_id !== undefined) setField('pic_user_id', d.pic_user_id);
       if (d.watch_folder_path !== undefined) setField('watch_folder_path', d.watch_folder_path);
       if (d.hmi_connection_config !== undefined) setField('hmi_connection_config', d.hmi_connection_config);
+      if (d.serial_number !== undefined) setField('serial_number', d.serial_number ? d.serial_number.trim() : null);
+      if (d.pdf_template_code !== undefined) setField('pdf_template_code', d.pdf_template_code ? d.pdf_template_code.trim() : null);
       if (d.is_active !== undefined) setField('is_active', d.is_active ? 1 : 0);
 
       if (updates.length === 0) {

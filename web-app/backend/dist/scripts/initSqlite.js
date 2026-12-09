@@ -104,10 +104,16 @@ function initializeSqliteDatabase(dbPath = env_1.env.sqliteDbPath, reset = false
       pic_user_id TEXT NULL REFERENCES mst_users(mst_users_id),
       watch_folder_path TEXT NULL,
       hmi_connection_config TEXT NULL,
+      serial_number TEXT NULL,
+      pdf_template_code TEXT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
     );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS UX_mst_machines_serial_number
+      ON mst_machines(serial_number)
+      WHERE serial_number IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS mst_products (
       mst_products_id TEXT PRIMARY KEY,
@@ -158,13 +164,17 @@ function initializeSqliteDatabase(dbPath = env_1.env.sqliteDbPath, reset = false
     CREATE TABLE IF NOT EXISTS lab_results (
       lab_results_id TEXT PRIMARY KEY,
       qc_sample_id TEXT NULL REFERENCES qc_samples(qc_samples_id),
-      sample_name TEXT NOT NULL,
+      sample_name TEXT NULL,
       result_id TEXT NULL,
+      template_code TEXT NOT NULL DEFAULT 'waters_empower',
+      instrument_serial_no TEXT NULL,
+      method_name TEXT NULL,
+      evaluation_status TEXT NOT NULL DEFAULT 'INFO' CHECK (evaluation_status IN ('PASS', 'FAIL', 'INFO')),
       detected_instrument_code TEXT NULL,
-      machine_id TEXT NOT NULL REFERENCES mst_machines(mst_machines_id),
+      machine_id TEXT NULL REFERENCES mst_machines(mst_machines_id),
       analyst_user_id TEXT NULL REFERENCES mst_users(mst_users_id),
-      analyst_name TEXT NOT NULL,
-      analyzed_at TEXT NOT NULL,
+      analyst_name TEXT NULL,
+      analyzed_at TEXT NULL,
       vial_no TEXT NULL,
       injection_no TEXT NULL,
       injection_volume REAL NULL,
@@ -173,9 +183,10 @@ function initializeSqliteDatabase(dbPath = env_1.env.sqliteDbPath, reset = false
       pdf_storage_path TEXT NOT NULL,
       pdf_size_bytes INTEGER NOT NULL DEFAULT 0,
       sha256_checksum TEXT NOT NULL UNIQUE,
-      match_status TEXT NOT NULL CHECK (match_status IN ('MATCHED', 'UNMATCHED', 'RECONCILED')),
+      match_status TEXT NOT NULL CHECK (match_status IN ('MATCHED', 'UNMATCHED', 'RECONCILED', 'UNRECOGNIZED_TEMPLATE', 'NEEDS_REVIEW')),
       format_version TEXT NOT NULL DEFAULT 'FORMAT_BARU' CHECK (format_version IN ('FORMAT_BARU', 'ARSIP_LAMA')),
       raw_metadata_json TEXT NULL,
+      raw_extracted_json TEXT NULL,
       reconciled_by_id TEXT NULL REFERENCES mst_users(mst_users_id),
       reconciled_at TEXT NULL,
       reconcile_reason TEXT NULL,
@@ -196,6 +207,18 @@ function initializeSqliteDatabase(dbPath = env_1.env.sqliteDbPath, reset = false
       security_level INTEGER NOT NULL DEFAULT 1,
       ingested_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
     );
+
+    CREATE TABLE IF NOT EXISTS lab_result_parameters (
+      lab_result_parameters_id TEXT PRIMARY KEY,
+      lab_result_id TEXT NOT NULL REFERENCES lab_results(lab_results_id) ON DELETE CASCADE,
+      param_name TEXT NOT NULL,
+      param_value_num REAL NULL,
+      param_value_text TEXT NOT NULL,
+      unit TEXT NULL,
+      is_primary INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS IX_lab_result_parameters_lr_id ON lab_result_parameters(lab_result_id);
 
     CREATE TABLE IF NOT EXISTS lab_calibrations (
       lab_calibrations_id TEXT PRIMARY KEY,

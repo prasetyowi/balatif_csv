@@ -4,5 +4,29 @@
     "pin_hash_sha256": "7b568df46e079ca5e08147d9fee29a584df5299d86a88d0e530344145946b321",
     "expires_at": "2026-12-22T15:38:13.741Z",
     "updated_at": "2026-12-08 22:38:13.848"
+  },
+  "budi.qc": {
+    "pin_salt": "f9e824ea-0396-4d24-9f21-2d5555e1de52",
+    "pin_hash_sha256": "29b188d1917b2a1855d1a037a9829e70fb76856a30a09588e4aac37ab8151bc0",
+    "expires_at": "2026-12-23T14:18:46.711Z",
+    "updated_at": "2026-12-09 21:18:46.770"
+  },
+  "siti.lab": {
+    "pin_salt": "64a7aa6f-2e06-4b23-b990-32642ec2bd87",
+    "pin_hash_sha256": "18c60c230f21d1744728325955351dd348e128c807a6af9c5da55793b24b40fe",
+    "expires_at": "2026-12-23T14:24:47.893Z",
+    "updated_at": "2026-12-09 21:24:47.949"
+  },
+  "hendro.spv": {
+    "pin_salt": "5fcd28be-be70-46dd-a1d2-10488376b902",
+    "pin_hash_sha256": "6e528500b3b68126f466ec5724e75c06f14e76bd4130b3c44ce32b673a1d4775",
+    "expires_at": "2026-12-23T14:30:20.336Z",
+    "updated_at": "2026-12-09 21:30:20.366"
+  },
+  "ratna.mgr": {
+    "pin_salt": "14d9f621-2020-48d3-8d6a-120da9a68f7b",
+    "pin_hash_sha256": "fa3f770bb796deb970626056a879bc997c309df505777dbb073462315fb13248",
+    "expires_at": "2026-12-23T14:31:11.511Z",
+    "updated_at": "2026-12-09 21:31:11.544"
   }
 }

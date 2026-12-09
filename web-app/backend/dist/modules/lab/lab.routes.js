@@ -19,7 +19,13 @@ const calibrations_routes_1 = require("../calibrations/calibrations.routes");
 const auditService_1 = require("../trails/auditService");
 const time_1 = require("../../utils/time");
 const matchDiagnostics_1 = require("./matchDiagnostics");
-const VALID_MATCH_STATUSES = new Set(['MATCHED', 'UNMATCHED', 'RECONCILED']);
+const VALID_MATCH_STATUSES = new Set([
+    'MATCHED',
+    'UNMATCHED',
+    'RECONCILED',
+    'UNRECOGNIZED_TEMPLATE',
+    'NEEDS_REVIEW',
+]);
 const VALID_RELEASE_STATUSES = new Set([
     'PENDING_SPV',
     'PENDING_PM',
@@ -180,8 +186,10 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
             });
             return;
         }
+        const templateCode = String(body.template_code || 'waters_empower').trim() || 'waters_empower';
+        const isUnrecognizedTemplate = templateCode.toUpperCase() === 'UNKNOWN';
         const sampleName = String(body.sample_name || '').trim();
-        if (!sampleName) {
+        if (!sampleName && !isUnrecognizedTemplate) {
             const msg = 'sample_name hasil parsing PDF wajib diisi';
             await recordIngestError(db, {
                 machine_code: body.machine_code ? String(body.machine_code).trim().toUpperCase() : null,
@@ -195,10 +203,17 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
             res.status(400).json({ error: msg });
             return;
         }
+        const serialNo = body.instrument_serial_no ? String(body.instrument_serial_no).trim() : '';
         const machineCode = String(body.machine_code || '').trim().toUpperCase();
-        const machine = await db.queryOne(`SELECT mst_machines_id, machine_code FROM mst_machines WHERE UPPER(machine_code) = @code`, { code: machineCode });
-        if (!machine) {
-            const msg = `Mesin/Instrumen tidak cocok: kode '${machineCode}' (dari file '${originalFilename}', detected_instrument_code='${body.detected_instrument_code || '-'}', instrument_type='${body.instrument_type || '-'}') tidak ditemukan di Master Mesin (mst_machines).`;
+        let machine = null;
+        if (serialNo) {
+            machine = await db.queryOne(`SELECT mst_machines_id, machine_code FROM mst_machines WHERE LOWER(serial_number) = LOWER(@sn)`, { sn: serialNo });
+        }
+        if (!machine && machineCode) {
+            machine = await db.queryOne(`SELECT mst_machines_id, machine_code FROM mst_machines WHERE UPPER(machine_code) = @code`, { code: machineCode });
+        }
+        if (!machine && !isUnrecognizedTemplate && machineCode) {
+            const msg = `Mesin/Instrumen tidak cocok: kode '${machineCode}' (serial='${serialNo || '-'}', file='${originalFilename}') tidak ditemukan di Master Mesin (mst_machines).`;
             await recordIngestError(db, {
                 machine_code: machineCode || null,
                 instrument_type: body.instrument_type ? String(body.instrument_type).trim().toUpperCase() : null,
@@ -211,22 +226,36 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
             res.status(404).json({ error: msg });
             return;
         }
-        const analystName = String(body.analyst_name || 'Unknown Analyst').trim();
-        const analystUserId = await resolveAnalystUserId(db, analystName);
+        const analystName = body.analyst_name ? String(body.analyst_name).trim() || null : null;
+        const analystUserId = analystName ? await resolveAnalystUserId(db, analystName) : null;
         const requestedBatchNo = body.batch_no ? String(body.batch_no).trim() : '';
-        const qcCandidates = await db.query(`SELECT qc_samples_id, sample_name, batch_no, test_type, status, sampled_at, started_at
-         FROM qc_samples
-         WHERE LOWER(sample_name) = LOWER(@sampleName)
-         ORDER BY CASE WHEN status IN ('QUEUED', 'IN_PROGRESS') THEN 0 ELSE 1 END ASC, sampled_at DESC`, { sampleName });
+        const qcCandidates = sampleName
+            ? await db.query(`SELECT qc_samples_id, sample_name, batch_no, test_type, status, sampled_at, started_at
+             FROM qc_samples
+             WHERE LOWER(sample_name) = LOWER(@sampleName)
+             ORDER BY CASE WHEN status IN ('QUEUED', 'IN_PROGRESS') THEN 0 ELSE 1 END ASC, sampled_at DESC`, { sampleName })
+            : [];
         const qcSample = requestedBatchNo
             ? qcCandidates.find((c) => c.batch_no.toUpperCase() === requestedBatchNo.toUpperCase()) ?? null
             : qcCandidates.length > 0
                 ? qcCandidates[0]
                 : null;
-        const matchStatus = qcSample ? 'MATCHED' : 'UNMATCHED';
+        const matchStatus = isUnrecognizedTemplate
+            ? 'UNRECOGNIZED_TEMPLATE'
+            : !machine || !sampleName
+                ? 'NEEDS_REVIEW'
+                : qcSample
+                    ? 'MATCHED'
+                    : 'UNMATCHED';
         let nearMatches = [];
         let matchDetail;
-        if (qcSample) {
+        if (matchStatus === 'UNRECOGNIZED_TEMPLATE') {
+            matchDetail = `Template PDF '${originalFilename}' belum dikenali (UNKNOWN). Masuk antrean Quarantine & Exception Review.`;
+        }
+        else if (matchStatus === 'NEEDS_REVIEW') {
+            matchDetail = `Data instrumen parsial (mesin/sampel belum lengkap) untuk '${originalFilename}'. Perlu review manual.`;
+        }
+        else if (qcSample && machine) {
             matchDetail = `Sample Name '${sampleName}' cocok dengan qc_samples (id: ${qcSample.qc_samples_id}); Mesin '${machine.machine_code}' cocok di Master Mesin.`;
         }
         else {
@@ -234,7 +263,7 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
             nearMatches = (0, matchDiagnostics_1.findNearQcSampleMatches)(allQcSamples, sampleName);
             matchDetail = (0, matchDiagnostics_1.buildUnmatchedDiagnosticMessage)({
                 parsedSampleName: sampleName,
-                machineCode: machine.machine_code,
+                machineCode: machine?.machine_code || machineCode,
                 analystName,
                 analystUserId,
                 nearMatches,
@@ -242,15 +271,40 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
         }
         const relStoragePath = storePdfReadOnly(pdfBuffer, originalFilename, computedSha256);
         const now = (0, time_1.formatWibTimestamp)();
-        const analyzedAt = body.analyzed_at ? String(body.analyzed_at) : now;
+        const analyzedAt = body.analyzed_at
+            ? String(body.analyzed_at)
+            : isUnrecognizedTemplate
+                ? null
+                : now;
         const detectedInstrumentCode = body.detected_instrument_code
             ? String(body.detected_instrument_code).trim().toUpperCase()
             : null;
-        const priorSameMachine = qcSample
+        const methodName = body.method_name ? String(body.method_name).trim() : null;
+        const evalRaw = String(body.evaluation_status || 'INFO').trim().toUpperCase();
+        const evaluationStatus = evalRaw === 'PASS' ? 'PASS' : evalRaw === 'FAIL' ? 'FAIL' : 'INFO';
+        let parsedParams = [];
+        if (body.parameters) {
+            try {
+                const rawP = typeof body.parameters === 'string' ? JSON.parse(body.parameters) : body.parameters;
+                if (Array.isArray(rawP))
+                    parsedParams = rawP;
+            }
+            catch {
+                parsedParams = [];
+            }
+        }
+        let rawExtractedJsonStr = null;
+        if (body.raw_extracted_json) {
+            rawExtractedJsonStr =
+                typeof body.raw_extracted_json === 'string'
+                    ? body.raw_extracted_json
+                    : JSON.stringify(body.raw_extracted_json);
+        }
+        const priorSameMachine = qcSample && machine
             ? await db.query(`SELECT lab_results_id, release_status, test_attempt_no
-             FROM lab_results
-             WHERE qc_sample_id = @qcId AND machine_id = @machineId
-             ORDER BY ingested_at DESC`, { qcId: qcSample.qc_samples_id, machineId: machine.mst_machines_id })
+               FROM lab_results
+               WHERE qc_sample_id = @qcId AND machine_id = @machineId
+               ORDER BY ingested_at DESC`, { qcId: qcSample.qc_samples_id, machineId: machine.mst_machines_id })
             : [];
         const latestPrior = priorSameMachine[0] ?? null;
         const retestOfId = latestPrior && (latestPrior.release_status === 'REJECTED' || latestPrior.release_status === 'OOS')
@@ -260,10 +314,14 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
         const labResultId = await (0, database_1.withTransaction)(async (tx) => {
             const newId = await tx.insert('lab_results', {
                 qc_sample_id: qcSample ? qcSample.qc_samples_id : null,
-                sample_name: sampleName,
+                sample_name: sampleName || null,
                 result_id: body.result_id ? String(body.result_id) : null,
+                template_code: isUnrecognizedTemplate ? 'UNKNOWN' : templateCode,
+                instrument_serial_no: serialNo || null,
+                method_name: methodName,
+                evaluation_status: evaluationStatus,
                 detected_instrument_code: detectedInstrumentCode,
-                machine_id: machine.mst_machines_id,
+                machine_id: machine ? machine.mst_machines_id : null,
                 analyst_user_id: analystUserId,
                 analyst_name: analystName,
                 analyzed_at: analyzedAt,
@@ -286,13 +344,26 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
                         ? body.raw_metadata_json
                         : JSON.stringify(body.raw_metadata_json)
                     : null,
+                raw_extracted_json: rawExtractedJsonStr,
                 security_level: 1,
                 ingested_at: now,
             });
+            for (const p of parsedParams) {
+                if (!p || !p.param_name)
+                    continue;
+                await tx.insert('lab_result_parameters', {
+                    lab_result_id: newId,
+                    param_name: String(p.param_name).slice(0, 100),
+                    param_value_num: p.value_num !== undefined && p.value_num !== null ? Number(p.value_num) : null,
+                    param_value_text: String(p.value_text ?? p.value_num ?? '').slice(0, 255),
+                    unit: p.unit ? String(p.unit).slice(0, 30) : null,
+                    is_primary: p.is_primary ? 1 : 0,
+                });
+            }
             if (retestOfId) {
                 await tx.execute(`UPDATE lab_results SET superseded_by_id = @newId WHERE lab_results_id = @prevId`, { newId, prevId: retestOfId });
             }
-            if (qcSample) {
+            if (qcSample && analyzedAt) {
                 const waitMin = qcSample.started_at
                     ? (0, time_1.diffMinutes)(qcSample.sampled_at, qcSample.started_at)
                     : (0, time_1.diffMinutes)(qcSample.sampled_at, analyzedAt);
@@ -309,7 +380,7 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
                     submitted_by_id: analystUserId,
                     required_approval_level: 1,
                     step_order: 1,
-                    note: `Rilis hasil uji ${sampleName} (${machine.machine_code})`,
+                    note: `Rilis hasil uji ${sampleName} (${machine?.machine_code || '-'})`,
                 }, tx);
             }
             await (0, auditService_1.recordAudit)({
@@ -322,23 +393,27 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
                 entity_type: 'lab_results',
                 entity_id: newId,
                 new_values: {
-                    sample_name: sampleName,
-                    machine_code: machine.machine_code,
+                    template_code: isUnrecognizedTemplate ? 'UNKNOWN' : templateCode,
+                    sample_name: sampleName || null,
+                    machine_code: machine?.machine_code || null,
+                    instrument_serial_no: serialNo || null,
                     sha256_checksum: computedSha256,
                     match_status: matchStatus,
                     release_status: 'PENDING_SPV',
                     pdf_storage_path: relStoragePath,
                 },
-                notes: matchStatus === 'UNMATCHED'
-                    ? `Ingest otomatis PDF ${originalFilename} dari ${machine.machine_code} (UNMATCHED): ${matchDetail}`
-                    : `Ingest otomatis PDF ${originalFilename} dari ${machine.machine_code} (${matchStatus})`,
+                notes: matchStatus !== 'MATCHED'
+                    ? `Ingest PDF ${originalFilename} (${matchStatus}): ${matchDetail}`
+                    : `Ingest otomatis PDF ${originalFilename} dari ${machine?.machine_code} (${matchStatus})`,
             }, tx);
             return newId;
         });
         res.status(201).json({
             lab_results_id: labResultId,
-            sample_name: sampleName,
-            machine_code: machine.machine_code,
+            template_code: isUnrecognizedTemplate ? 'UNKNOWN' : templateCode,
+            sample_name: sampleName || null,
+            machine_code: machine?.machine_code ?? null,
+            instrument_serial_no: serialNo || null,
             analyst_name: analystName,
             analyst_matched: Boolean(analystUserId),
             qc_sample_id: qcSample?.qc_samples_id ?? null,
@@ -350,6 +425,7 @@ router.post('/ingest', auth_1.requireAgentApiKey, upload.single('file'), async (
             retest_of_lab_result_id: retestOfId,
             sha256_checksum: computedSha256,
             pdf_storage_path: relStoragePath,
+            parameters_count: parsedParams.length,
         });
     }
     catch (err) {
@@ -372,8 +448,12 @@ router.post('/results/:id/request-rematch', auth_1.requireAuth, (0, rbac_1.requi
             res.status(404).json({ error: 'Hasil uji lab tidak ditemukan' });
             return;
         }
-        if (lr.match_status !== 'UNMATCHED') {
-            res.status(400).json({ error: 'Hanya hasil uji berstatus UNMATCHED yang dapat diajukan koreksi' });
+        if (lr.match_status !== 'UNMATCHED' &&
+            lr.match_status !== 'UNRECOGNIZED_TEMPLATE' &&
+            lr.match_status !== 'NEEDS_REVIEW') {
+            res.status(400).json({
+                error: 'Hanya hasil uji berstatus UNMATCHED / UNRECOGNIZED_TEMPLATE / NEEDS_REVIEW yang dapat diajukan koreksi',
+            });
             return;
         }
         let targetQc = null;
@@ -505,7 +585,7 @@ router.get('/results', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LA
                     ta.required_approval_level AS pending_approval_level,
                     ta.submitted_by_id AS pending_submitted_by_id`,
             fromWhereSql: `FROM lab_results lr
-                       INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+                       LEFT JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
                        LEFT JOIN qc_samples qc ON qc.qc_samples_id = lr.qc_sample_id
                        LEFT JOIN mst_users u_start ON u_start.mst_users_id = qc.started_by_id
                        LEFT JOIN mst_users rev ON rev.mst_users_id = lr.reviewed_by_id
@@ -521,7 +601,7 @@ router.get('/results', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LA
             limit: dt.limit,
         });
         const hasUnmatched = paged.rows.some((r) => r.match_status === 'UNMATCHED');
-        const [allCalibrations, rejectedRows, allQcSamples] = await Promise.all([
+        const [allCalibrations, rejectedRows, allQcSamples, allParams] = await Promise.all([
             db.query(`SELECT * FROM lab_calibrations WHERE approval_status = 'APPROVED' ORDER BY last_qualification_date DESC`),
             db.query(`SELECT ta.entity_id, ta.step_order, ta.decided_at,
                   u.full_name AS rejected_by_name, u.username AS rejected_by_username,
@@ -534,7 +614,17 @@ router.get('/results', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LA
             hasUnmatched
                 ? db.query(`SELECT qc_samples_id, sample_name, product_name, batch_no, status FROM qc_samples ORDER BY sampled_at DESC`)
                 : Promise.resolve([]),
+            paged.rows.length > 0
+                ? db.query(`SELECT * FROM lab_result_parameters ORDER BY is_primary DESC, param_name ASC`)
+                : Promise.resolve([]),
         ]);
+        const paramsMap = new Map();
+        for (const pr of allParams) {
+            const key = String(pr.lab_result_id).toLowerCase();
+            const arr = paramsMap.get(key) || [];
+            arr.push(pr);
+            paramsMap.set(key, arr);
+        }
         const rejectedMap = new Map();
         for (const rr of rejectedRows) {
             const key = String(rr.entity_id).toLowerCase();
@@ -577,6 +667,7 @@ router.get('/results', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LA
                 calibration_status_on_test_date: cal.status,
                 calibration_certificate_no: cal.certificate_no,
                 calibration_valid_until: cal.valid_until,
+                parameters: paramsMap.get(String(r.lab_results_id).toLowerCase()) || [],
             };
         });
         res.json({

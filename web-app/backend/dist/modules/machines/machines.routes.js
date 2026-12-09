@@ -19,6 +19,8 @@ const machineSchema = zod_1.z.object({
     pic_user_id: zod_1.z.string().uuid().nullable().optional(),
     watch_folder_path: zod_1.z.string().max(500).nullable().optional(),
     hmi_connection_config: zod_1.z.string().nullable().optional(),
+    serial_number: zod_1.z.string().max(80).nullable().optional(),
+    pdf_template_code: zod_1.z.string().max(50).nullable().optional(),
     is_active: zod_1.z.boolean().optional().default(true),
 });
 async function getMachineUsageReferences(db, machineId) {
@@ -167,6 +169,8 @@ router.post('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_M
                 pic_user_id: d.pic_user_id ?? null,
                 watch_folder_path: d.watch_folder_path ?? null,
                 hmi_connection_config: d.hmi_connection_config ?? null,
+                serial_number: d.serial_number ? d.serial_number.trim() : null,
+                pdf_template_code: d.pdf_template_code ? d.pdf_template_code.trim() : null,
                 is_active: d.is_active ? 1 : 0,
                 created_at: now,
                 updated_at: now,
@@ -246,6 +250,10 @@ router.put('/:id', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER
             setField('watch_folder_path', d.watch_folder_path);
         if (d.hmi_connection_config !== undefined)
             setField('hmi_connection_config', d.hmi_connection_config);
+        if (d.serial_number !== undefined)
+            setField('serial_number', d.serial_number ? d.serial_number.trim() : null);
+        if (d.pdf_template_code !== undefined)
+            setField('pdf_template_code', d.pdf_template_code ? d.pdf_template_code.trim() : null);
         if (d.is_active !== undefined)
             setField('is_active', d.is_active ? 1 : 0);
         if (updates.length === 0) {

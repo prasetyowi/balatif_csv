@@ -49,14 +49,17 @@ interface QcSampleRow {
 
 interface UnmatchedLabRow {
   lab_results_id: string;
-  sample_name: string;
+  sample_name: string | null;
   result_id: string | null;
-  analyst_name: string;
-  analyzed_at: string;
+  template_code?: string | null;
+  instrument_serial_no?: string | null;
+  match_status?: string;
+  analyst_name: string | null;
+  analyzed_at: string | null;
   pdf_original_filename: string;
   sha256_checksum: string;
-  machine_code: string;
-  machine_name: string;
+  machine_code: string | null;
+  machine_name: string | null;
   requested_sample_name: string | null;
   requested_qc_sample_id: string | null;
   rematch_reason: string | null;
@@ -361,7 +364,7 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
           }`}
         >
           <AlertTriangle className="w-4 h-4" />
-          Peringatan Unmatched ({unmatchedAlertCount})
+          Quarantine & Exception Review ({unmatchedAlertCount})
         </button>
       </div>
 
@@ -770,9 +773,10 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
       ) : (
         <div className="bg-white rounded-xl border border-red-200 shadow-sm overflow-x-auto">
           <div className="p-4 bg-red-50 border-b border-red-200 text-xs text-red-900">
-            <strong>Peringatan Sampel Unmatched:</strong> Operator dapat mengajukan koreksi Sample
-            Name (Request Rematch), yang wajib disetujui Supervisor di Approval Inbox sebelum status
-            berubah menjadi RECONCILED.
+            <strong>Quarantine & Exception Review:</strong> Menampilkan hasil PDF berstatus{' '}
+            <code>UNMATCHED</code>, <code>UNRECOGNIZED_TEMPLATE</code>, maupun{' '}
+            <code>NEEDS_REVIEW</code>. Operator/Supervisor dapat meninjau arsip PDF dan mengajukan
+            penautan manual ke <code>sample_name</code> (wajib disetujui di Approval Inbox).
           </div>
           <DataTableToolbar
             searchValue={unmatchedSearch}
@@ -819,7 +823,21 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
               {unmatched.map((u) => (
                 <tr key={u.lab_results_id}>
                   <td className="py-3 px-4">
-                    <div className="font-mono font-bold text-red-700">{u.sample_name}</div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono font-bold text-red-700">
+                        {u.sample_name || '(Sample belum terbaca)'}
+                      </span>
+                      {u.match_status && (
+                        <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-semibold">
+                          {u.match_status}
+                        </span>
+                      )}
+                      {u.template_code && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
+                          {u.template_code}
+                        </span>
+                      )}
+                    </div>
                     {u.mismatch_reason && (
                       <div className="mt-1 text-[11px] text-slate-600 leading-snug max-w-sm">
                         {u.mismatch_reason}
@@ -827,9 +845,12 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
                     )}
                   </td>
                   <td className="py-3 px-4">
-                    <div className="font-semibold">{u.machine_code}</div>
+                    <div className="font-semibold">
+                      {u.machine_code || '(Mesin belum terpetakan)'}
+                      {u.instrument_serial_no ? ` · SN: ${u.instrument_serial_no}` : ''}
+                    </div>
                     <div className="text-slate-500">
-                      {u.analyst_name} • {formatDateTime(u.analyzed_at)}
+                      {u.analyst_name || '-'} • {u.analyzed_at ? formatDateTime(u.analyzed_at) : '-'}
                     </div>
                   </td>
                   <td className="py-3 px-4">

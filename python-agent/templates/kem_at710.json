@@ -1,0 +1,22 @@
+{
+  "template_code": "kem_at710",
+  "brand_model": "KEM AT-710 Auto Titrator",
+  "instrument_type": "AUTO_TITRATOR",
+  "signature": {
+    "all_of": ["<< Titration result >>", "Model / Serial No.", "Sample name"]
+  },
+  "extraction_mode": "key_value_colon",
+  "date_formats": ["%m/%d/%Y %H:%M", "%m/%d/%Y %H:%M:%S"],
+  "field_rules": {
+    "sample_name": "Sample name",
+    "model_serial": "Model / Serial No.",
+    "analyst_name": "Operator",
+    "analyzed_at": "Date & Time",
+    "method_name": "Method filename"
+  },
+  "parameter_rules": [
+    { "param_name": "CO1", "label": "CO1 [%]", "unit": "%", "is_primary": true },
+    { "param_name": "Sample size", "label": "Sample size", "unit": "mg", "is_primary": false },
+    { "param_name": "Final volume", "label": "Final volume", "unit": "mL", "is_primary": false }
+  ]
+}

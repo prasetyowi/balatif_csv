@@ -1,0 +1,22 @@
+{
+  "template_code": "waters_empower",
+  "brand_model": "Waters Empower HPLC",
+  "instrument_type": "HPLC",
+  "signature": {
+    "all_of": ["Sample Name:", "Date Acquired:", "Acquired By:"]
+  },
+  "extraction_mode": "key_value_colon",
+  "date_formats": ["%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M"],
+  "field_rules": {
+    "sample_name": "Sample Name:",
+    "analyst_name": "Acquired By:",
+    "analyzed_at": "Date Acquired:",
+    "method_name": "Acq. Method Set:"
+  },
+  "parameter_rules": [
+    { "param_name": "Vial", "label": "Vial:", "unit": null, "is_primary": false },
+    { "param_name": "Injection #", "label": "Injection #:", "unit": null, "is_primary": false },
+    { "param_name": "Injection Volume", "label": "Injection Volume:", "unit": "ul", "is_primary": true },
+    { "param_name": "Run Time", "label": "Run Time:", "unit": "min", "is_primary": false }
+  ]
+}

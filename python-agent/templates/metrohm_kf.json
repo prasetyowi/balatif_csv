@@ -1,0 +1,23 @@
+{
+  "template_code": "metrohm_kf",
+  "brand_model": "Metrohm Eco KF Titrator",
+  "instrument_type": "KF_TITRATOR",
+  "signature": {
+    "all_of": ["Metrohm", "Instrument name:", "Serial number:", "RESULT REPORT"]
+  },
+  "extraction_mode": "dotted_leader",
+  "date_formats": ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"],
+  "field_rules": {
+    "sample_name": "ID1",
+    "instrument_serial_no": "Serial number:",
+    "instrument_model": "Instrument name:",
+    "analyst_name": "User name:",
+    "analyzed_at": "Determination time",
+    "method_name": "Method"
+  },
+  "parameter_rules": [
+    { "param_name": "Water", "label": "R1 = Water", "unit": "%", "is_primary": true },
+    { "param_name": "Sample size", "label": "Sample size", "unit": "g", "is_primary": false },
+    { "param_name": "Duration of determination", "label": "Duration of determination", "unit": "s", "is_primary": false }
+  ]
+}

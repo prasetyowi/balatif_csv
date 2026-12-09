@@ -10,6 +10,8 @@ const MATCH_STATUS_OPTIONS = [
   { value: 'MATCHED', label: 'MATCHED' },
   { value: 'UNMATCHED', label: 'UNMATCHED' },
   { value: 'RECONCILED', label: 'RECONCILED' },
+  { value: 'UNRECOGNIZED_TEMPLATE', label: 'UNRECOGNIZED_TEMPLATE' },
+  { value: 'NEEDS_REVIEW', label: 'NEEDS_REVIEW' },
 ];
 
 const RELEASE_STATUS_OPTIONS = [
@@ -37,13 +39,24 @@ interface IngestErrorRow {
 
 interface LabResultRow {
   lab_results_id: string;
-  sample_name: string;
+  sample_name: string | null;
   result_id: string | null;
-  machine_code: string;
-  machine_name: string;
-  generation_tag: string;
-  analyst_name: string;
-  analyzed_at: string;
+  template_code?: string;
+  instrument_serial_no?: string | null;
+  method_name?: string | null;
+  evaluation_status?: 'PASS' | 'FAIL' | 'INFO';
+  parameters?: Array<{
+    param_name: string;
+    param_value_num: number | null;
+    param_value_text: string;
+    unit: string | null;
+    is_primary: boolean | number;
+  }>;
+  machine_code: string | null;
+  machine_name: string | null;
+  generation_tag: string | null;
+  analyst_name: string | null;
+  analyzed_at: string | null;
   vial_no: string | null;
   injection_no: string | null;
   injection_volume: number | null;
@@ -499,8 +512,32 @@ export const LabResultsPage: React.FC = () => {
                           {formatDateTime(r.analyzed_at)}
                         </div>
                         <div className="text-[10px] text-slate-500 mt-0.5">
-                          Vial: {r.vial_no || '-'} | Inj: {r.injection_no || '-'} | Vol:{' '}
-                          {r.injection_volume ?? '-'} µL | Run: {r.run_time_min ?? '-'} mnt
+                          {r.parameters && r.parameters.length > 0 ? (
+                            <span className="inline-flex flex-wrap gap-1.5">
+                              {r.template_code && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
+                                  {r.template_code}
+                                </span>
+                              )}
+                              {r.parameters.slice(0, 4).map((p, idx) => (
+                                <span
+                                  key={idx}
+                                  className={`px-1.5 py-0.5 rounded ${
+                                    p.is_primary
+                                      ? 'bg-blue-50 text-blue-800 font-semibold border border-blue-200'
+                                      : 'bg-slate-50 text-slate-600'
+                                  }`}
+                                >
+                                  {p.param_name}: {p.param_value_text}
+                                </span>
+                              ))}
+                            </span>
+                          ) : (
+                            <>
+                              Vial: {r.vial_no || '-'} | Inj: {r.injection_no || '-'} | Vol:{' '}
+                              {r.injection_volume ?? '-'} µL | Run: {r.run_time_min ?? '-'} mnt
+                            </>
+                          )}
                         </div>
                         {r.calibration_status_on_test_date && (
                           <div className="mt-1">

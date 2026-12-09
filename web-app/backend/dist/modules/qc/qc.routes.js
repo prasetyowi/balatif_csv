@@ -281,7 +281,10 @@ router.get('/unmatched', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('
     try {
         const db = await (0, database_1.getDb)();
         const dt = (0, database_1.parseDataTableQuery)(req.query, 'ingested_at', 'DESC', 50, 200);
-        const where = ["lr.match_status = 'UNMATCHED'", 'lr.security_level <= @maxSec'];
+        const where = [
+            "lr.match_status IN ('UNMATCHED', 'UNRECOGNIZED_TEMPLATE', 'NEEDS_REVIEW')",
+            'lr.security_level <= @maxSec',
+        ];
         const params = { maxSec: req.user.security_level };
         if (dt.search) {
             where.push(`(LOWER(lr.sample_name) LIKE LOWER(@q)
@@ -301,7 +304,8 @@ router.get('/unmatched', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('
         const orderBySql = sortMap[dt.sortBy] || sortMap.ingested_at;
         const [paged, globalCount] = await Promise.all([
             (0, database_1.queryPaged)(db, {
-                selectSql: `lr.lab_results_id, lr.sample_name, lr.result_id, lr.analyst_name, lr.analyst_user_id, lr.analyzed_at,
+                selectSql: `lr.lab_results_id, lr.sample_name, lr.result_id, lr.template_code, lr.instrument_serial_no,
+                      lr.method_name, lr.evaluation_status, lr.analyst_name, lr.analyst_user_id, lr.analyzed_at,
                       lr.pdf_original_filename, lr.sha256_checksum, lr.match_status,
                       lr.requested_sample_name, lr.requested_qc_sample_id, lr.rematch_reason,
                       lr.rematch_requested_at, lr.rejection_note,
@@ -309,7 +313,7 @@ router.get('/unmatched', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('
                       ta.trx_approvals_id AS pending_rematch_approval_id,
                       m.machine_code, m.machine_name`,
                 fromWhereSql: `FROM lab_results lr
-                         INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+                         LEFT JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
                          LEFT JOIN mst_users req_u ON req_u.mst_users_id = lr.rematch_requested_by_id
                          LEFT JOIN trx_approvals ta
                            ON ta.entity_type = 'LAB_RESULT_REMATCH'
@@ -321,7 +325,7 @@ router.get('/unmatched', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('
                 page: dt.page,
                 limit: dt.limit,
             }),
-            db.queryOne(`SELECT COUNT(*) AS total FROM lab_results WHERE match_status = 'UNMATCHED' AND security_level <= @maxSec`, { maxSec: req.user.security_level }),
+            db.queryOne(`SELECT COUNT(*) AS total FROM lab_results WHERE match_status IN ('UNMATCHED', 'UNRECOGNIZED_TEMPLATE', 'NEEDS_REVIEW') AND security_level <= @maxSec`, { maxSec: req.user.security_level }),
         ]);
         const allQcSamples = paged.rows.length > 0
             ? await db.query(`SELECT qc_samples_id, sample_name, product_name, batch_no, status FROM qc_samples ORDER BY sampled_at DESC`)

@@ -62,20 +62,7 @@ def _setup_logger() -> logging.Logger:
 
 logger = _setup_logger()
 
-DEFAULT_WATCH_TARGETS_JSON = json.dumps(
-    [
-        {
-            "machine_code": "HPLC-03",
-            "instrument_type": "HPLC",
-            "watch_dir": "./watch_folders/HPLC",
-        },
-        {
-            "machine_code": "JASCO P-2000",
-            "instrument_type": "JASCO P-2000",
-            "watch_dir": "./watch_folders/JASCO P-2000",
-        },
-    ]
-)
+DEFAULT_WATCH_TARGETS_JSON = "[]"
 
 
 def current_year_month() -> Tuple[str, str]:
@@ -356,40 +343,60 @@ def ingest_pdf_file(
         )
         return False
 
-    detected_type = str(meta.get("detected_instrument_type") or target.instrument_type).strip().upper()
-    detected_code = str(meta.get("detected_instrument_code") or resolved_machine_code).strip().upper()
+    template_code = str(meta.get("template_code") or "UNKNOWN")
+    detected_type = str(meta.get("detected_instrument_type") or target.instrument_type or "").strip().upper()
+    detected_code = str(meta.get("detected_instrument_code") or resolved_machine_code or "").strip().upper()
 
     if filename_machine and filename_machine != target.machine_code.upper():
         logger.info(
             f"[FILENAME MATCH] {pdf_path.name}: memakai machine_code '{resolved_machine_code}' "
-            f"dan instrument '{detected_type}' dari nama file"
+            f"dan template '{template_code}' dari nama file"
         )
 
     raw_meta_payload = {
-        "instrument_type": detected_type,
-        "extra_metadata": meta.get("extra_metadata", {}),
-        "raw_text_excerpt": meta["raw_text_excerpt"],
+        "schema_version": meta.get("schema_version", "1.0"),
+        "template_code": template_code,
+        "instrument_type": detected_type or None,
+        "warnings": meta.get("warnings", []),
+        "raw_extracted_json": meta.get("raw_extracted_json", {}),
+        "raw_text_excerpt": meta.get("raw_text_excerpt", ""),
     }
 
-    form_data = {
-        "sample_name": meta["sample_name"],
-        "machine_code": resolved_machine_code,
-        "instrument_type": detected_type,
-        "analyst_name": meta["analyst_name"],
+    form_data: Dict[str, str] = {
+        "template_code": template_code,
         "sha256_checksum": meta["sha256_checksum"],
-        "pdf_original_filename": meta["pdf_original_filename"],
-        "raw_metadata_json": json.dumps(raw_meta_payload),
+        "pdf_original_filename": meta.get("pdf_filename") or meta.get("pdf_original_filename") or pdf_path.name,
+        "raw_metadata_json": json.dumps(raw_meta_payload, ensure_ascii=False),
+        "raw_extracted_json": json.dumps(meta.get("raw_extracted_json", {}), ensure_ascii=False),
+        "parameters": json.dumps(meta.get("parameters", []), ensure_ascii=False),
+        "warnings": json.dumps(meta.get("warnings", []), ensure_ascii=False),
     }
+    if meta.get("sample_name"):
+        form_data["sample_name"] = str(meta["sample_name"])
+    if resolved_machine_code:
+        form_data["machine_code"] = resolved_machine_code
+    if detected_type:
+        form_data["instrument_type"] = detected_type
+    if meta.get("analyst_name"):
+        form_data["analyst_name"] = str(meta["analyst_name"])
+    if meta.get("instrument_serial_no"):
+        form_data["instrument_serial_no"] = str(meta["instrument_serial_no"])
+    if meta.get("instrument_model"):
+        form_data["instrument_model"] = str(meta["instrument_model"])
+    if meta.get("method_name"):
+        form_data["method_name"] = str(meta["method_name"])
+    if meta.get("evaluation_status"):
+        form_data["evaluation_status"] = str(meta["evaluation_status"])
     if detected_code:
         form_data["detected_instrument_code"] = detected_code
     if meta.get("result_id"):
-        form_data["result_id"] = meta["result_id"]
+        form_data["result_id"] = str(meta["result_id"])
     if meta.get("analyzed_at"):
-        form_data["analyzed_at"] = meta["analyzed_at"]
+        form_data["analyzed_at"] = str(meta["analyzed_at"])
     if meta.get("vial_no"):
-        form_data["vial_no"] = meta["vial_no"]
+        form_data["vial_no"] = str(meta["vial_no"])
     if meta.get("injection_no"):
-        form_data["injection_no"] = meta["injection_no"]
+        form_data["injection_no"] = str(meta["injection_no"])
     if meta.get("injection_volume") is not None:
         form_data["injection_volume"] = str(meta["injection_volume"])
     if meta.get("run_time_min") is not None:

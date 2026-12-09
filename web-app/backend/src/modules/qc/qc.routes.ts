@@ -344,7 +344,10 @@ router.get(
     try {
       const db = await getDb();
       const dt = parseDataTableQuery(req.query, 'ingested_at', 'DESC', 50, 200);
-      const where: string[] = ["lr.match_status = 'UNMATCHED'", 'lr.security_level <= @maxSec'];
+      const where: string[] = [
+        "lr.match_status IN ('UNMATCHED', 'UNRECOGNIZED_TEMPLATE', 'NEEDS_REVIEW')",
+        'lr.security_level <= @maxSec',
+      ];
       const params: Record<string, unknown> = { maxSec: req.user!.security_level };
 
       if (dt.search) {
@@ -369,7 +372,8 @@ router.get(
 
       const [paged, globalCount] = await Promise.all([
         queryPaged<any>(db, {
-          selectSql: `lr.lab_results_id, lr.sample_name, lr.result_id, lr.analyst_name, lr.analyst_user_id, lr.analyzed_at,
+          selectSql: `lr.lab_results_id, lr.sample_name, lr.result_id, lr.template_code, lr.instrument_serial_no,
+                      lr.method_name, lr.evaluation_status, lr.analyst_name, lr.analyst_user_id, lr.analyzed_at,
                       lr.pdf_original_filename, lr.sha256_checksum, lr.match_status,
                       lr.requested_sample_name, lr.requested_qc_sample_id, lr.rematch_reason,
                       lr.rematch_requested_at, lr.rejection_note,
@@ -377,7 +381,7 @@ router.get(
                       ta.trx_approvals_id AS pending_rematch_approval_id,
                       m.machine_code, m.machine_name`,
           fromWhereSql: `FROM lab_results lr
-                         INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
+                         LEFT JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
                          LEFT JOIN mst_users req_u ON req_u.mst_users_id = lr.rematch_requested_by_id
                          LEFT JOIN trx_approvals ta
                            ON ta.entity_type = 'LAB_RESULT_REMATCH'
@@ -390,7 +394,7 @@ router.get(
           limit: dt.limit,
         }),
         db.queryOne<{ total: number }>(
-          `SELECT COUNT(*) AS total FROM lab_results WHERE match_status = 'UNMATCHED' AND security_level <= @maxSec`,
+          `SELECT COUNT(*) AS total FROM lab_results WHERE match_status IN ('UNMATCHED', 'UNRECOGNIZED_TEMPLATE', 'NEEDS_REVIEW') AND security_level <= @maxSec`,
           { maxSec: req.user!.security_level }
         ),
       ]);

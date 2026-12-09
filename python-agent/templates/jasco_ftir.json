@@ -1,0 +1,24 @@
+{
+  "template_code": "jasco_ftir",
+  "brand_model": "JASCO FT/IR",
+  "instrument_type": "FTIR",
+  "signature": {
+    "all_of": ["[Comparison of data]", "[Measurement Information]", "Model name"]
+  },
+  "extraction_mode": "positional_columns",
+  "date_formats": ["%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"],
+  "field_rules": {
+    "sample_name": "Sample",
+    "instrument_model": "Model name",
+    "instrument_serial_no": "Serial No.",
+    "analyst_name": "Creation",
+    "analyzed_at": "Measurement date",
+    "method_name": "Parameter file",
+    "evaluation_status": "Evaluation"
+  },
+  "parameter_rules": [
+    { "param_name": "Score", "label": "Score", "unit": null, "is_primary": true },
+    { "param_name": "Threshold", "label": "Threshold", "unit": null, "is_primary": false },
+    { "param_name": "Range", "label": "Range", "unit": "cm-1", "is_primary": false }
+  ]
+}
