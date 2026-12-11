@@ -208,7 +208,7 @@ router.get(
             calibration_valid_until: cal.valid_until,
             sha256_checksum: r.sha256_checksum,
             pdf_original_filename: r.pdf_original_filename,
-            pdf_url: `/api/lab/results/${r.lab_results_id}/pdf`,
+            pdf_url: `/api/lab/results/${r.lab_results_id}/evidence`,
           },
         };
 

@@ -24,6 +24,7 @@ const calibrations_routes_1 = __importDefault(require("./modules/calibrations/ca
 const bpom_routes_1 = __importDefault(require("./modules/audit/bpom.routes"));
 const production_routes_1 = __importDefault(require("./modules/production/production.routes"));
 const approvals_routes_1 = __importDefault(require("./modules/approvals/approvals.routes"));
+const reports_routes_1 = __importDefault(require("./modules/reports/reports.routes"));
 const time_1 = require("./utils/time");
 function createApp() {
     const app = (0, express_1.default)();
@@ -74,6 +75,7 @@ function createApp() {
     app.use('/api/audit', bpom_routes_1.default);
     app.use('/api/production', production_routes_1.default);
     app.use('/api/approvals', approvals_routes_1.default);
+    app.use('/api/reports', reports_routes_1.default);
     app.use('/api/trails', trails_routes_1.default);
     const frontendDist = path_1.default.resolve(__dirname, '../../frontend/dist');
     if (fs_1.default.existsSync(path_1.default.join(frontendDist, 'index.html'))) {

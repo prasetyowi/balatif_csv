@@ -11,7 +11,8 @@ const approveBodySchema = zod_1.z.object({
     comment: zod_1.z.string().max(1000).optional(),
 });
 const rejectBodySchema = zod_1.z.object({
-    decision_note: zod_1.z.string().min(3).max(1000),
+    decision_note: zod_1.z.string().min(3).max(1000).optional(),
+    rejection_reason: zod_1.z.string().min(5).max(1000).optional(),
     reject_type: zod_1.z.enum(['REJECTED', 'OOS']).optional().default('REJECTED'),
 });
 router.get('/inbox/count', auth_1.requireAuth, async (req, res) => {
@@ -75,13 +76,16 @@ router.post('/:id/approve', auth_1.requireAuth, (0, rbac_1.requireApprovalLevel)
 router.post('/:id/reject', auth_1.requireAuth, (0, rbac_1.requireApprovalLevel)(1), async (req, res) => {
     try {
         const parsed = rejectBodySchema.safeParse(req.body);
-        if (!parsed.success) {
+        const reasonText = parsed.success
+            ? (parsed.data.rejection_reason || parsed.data.decision_note || '').trim()
+            : '';
+        if (!parsed.success || reasonText.length < 3) {
             res.status(400).json({
-                error: 'Catatan penolakan (decision_note) minimal 3 karakter wajib diisi',
+                error: 'Alasan penolakan (rejection_reason / decision_note) minimal 5 karakter wajib diisi',
             });
             return;
         }
-        const result = await approvalService_1.ApprovalService.processDecision(String(req.params.id), 'REJECT', parsed.data.decision_note, req.user, req.clientIp || '127.0.0.1', parsed.data.reject_type);
+        const result = await approvalService_1.ApprovalService.processDecision(String(req.params.id), 'REJECT', reasonText, req.user, req.clientIp || '127.0.0.1', parsed.data.reject_type);
         res.json({ ok: true, ...result });
     }
     catch (err) {

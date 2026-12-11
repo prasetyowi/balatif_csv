@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck2, FileText, Lock, X, XCircle } from 'lucide-react';
-import { apiFetch, apiFetchBlobUrl } from '../../lib/api';
+import { apiFetch, apiFetchBlobUrl, getToken } from '../../lib/api';
 import { formatDateTime } from '../../lib/datetime';
 import { DataTableToolbar } from '../../components/DataTableToolbar';
 import { MultiSelect } from '../../components/MultiSelect';
@@ -113,6 +113,9 @@ export const LabResultsPage: React.FC = () => {
 
   const [reviewTarget, setReviewTarget] = useState<LabResultRow | null>(null);
   const [detailRow, setDetailRow] = useState<LabResultRow | null>(null);
+  const [limsModalOpen, setLimsModalOpen] = useState(false);
+  const [limsQuery, setLimsQuery] = useState('');
+  const [limsFormat, setLimsFormat] = useState<'pdf' | 'xlsx'>('pdf');
   const [decision, setDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
   const [rejectType, setRejectType] = useState<'REJECTED' | 'OOS'>('REJECTED');
   const [decisionNote, setDecisionNote] = useState('');
@@ -276,7 +279,19 @@ export const LabResultsPage: React.FC = () => {
             Arsip PDF SHA-256 · Alur rilis: PENDING_SPV → PENDING_PM → RELEASED
           </p>
         </div>
-        <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setLimsQuery(search || '');
+              setLimsModalOpen(true);
+            }}
+            className="tremor-btn-secondary text-xs"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Generate Report LIMS
+          </button>
+          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 text-xs">
           <button
             type="button"
             onClick={() => setActiveTab('results')}
@@ -301,6 +316,7 @@ export const LabResultsPage: React.FC = () => {
             <AlertTriangle className="w-3.5 h-3.5" />
             Log Gagal ({totalErrRows})
           </button>
+          </div>
         </div>
       </div>
 
@@ -844,6 +860,90 @@ export const LabResultsPage: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {limsModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="tremor-card max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-200 dark:border-slate-800 pb-3">
+              <h3 className="text-base font-semibold text-gray-900 dark:text-slate-50">
+                Generate Report LIMS
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLimsModalOpen(false)}
+                className="text-gray-400 hover:text-gray-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium mb-1">
+                  No. Batch / Sample Name (atau ketik ALL untuk semua)
+                </label>
+                <input
+                  value={limsQuery}
+                  onChange={(e) => setLimsQuery(e.target.value)}
+                  placeholder="Contoh: B261201 atau ALL"
+                  className="tremor-input"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Format Output</label>
+                <select
+                  value={limsFormat}
+                  onChange={(e) => setLimsFormat(e.target.value as 'pdf' | 'xlsx')}
+                  className="tremor-input"
+                >
+                  <option value="pdf">PDF (Dengan Watermark Draft / Final)</option>
+                  <option value="xlsx">Excel (.xlsx)</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setLimsModalOpen(false)}
+                className="tremor-btn-secondary"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = limsQuery.trim() || 'ALL';
+                  const url = `/api/reports/lims/${encodeURIComponent(target)}?format=${limsFormat}`;
+                  try {
+                    const tok = getToken();
+                    const res = await fetch(url, {
+                      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+                    });
+                    if (!res.ok) throw new Error('Gagal menghasilkan report LIMS');
+                    const blob = await res.blob();
+                    const blobUrl = URL.createObjectURL(blob);
+                    if (limsFormat === 'pdf') {
+                      setActiveTitle(`Report LIMS (${target})`);
+                      setPdfBlobUrl(blobUrl);
+                    } else {
+                      const a = document.createElement('a');
+                      a.href = blobUrl;
+                      a.download = `LIMS-${target}.xlsx`;
+                      a.click();
+                      URL.revokeObjectURL(blobUrl);
+                    }
+                    setLimsModalOpen(false);
+                  } catch (err) {
+                    setError((err as Error).message);
+                  }
+                }}
+                className="tremor-btn-primary"
+              >
+                Unduh / Pratinjau
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -18,6 +18,7 @@ import calibrationsRoutes from './modules/calibrations/calibrations.routes';
 import bpomAuditRoutes from './modules/audit/bpom.routes';
 import productionRoutes from './modules/production/production.routes';
 import approvalsRoutes from './modules/approvals/approvals.routes';
+import reportsRoutes from './modules/reports/reports.routes';
 import { formatWibIso } from './utils/time';
 
 export function createApp() {
@@ -75,6 +76,7 @@ export function createApp() {
   app.use('/api/audit', bpomAuditRoutes);
   app.use('/api/production', productionRoutes);
   app.use('/api/approvals', approvalsRoutes);
+  app.use('/api/reports', reportsRoutes);
   app.use('/api/trails', trailsRoutes);
 
   const frontendDist = path.resolve(__dirname, '../../frontend/dist');

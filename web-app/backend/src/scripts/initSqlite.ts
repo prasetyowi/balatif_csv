@@ -120,6 +120,7 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       hmi_connection_config TEXT NULL,
       serial_number TEXT NULL,
       pdf_template_code TEXT NULL,
+      input_profile_code TEXT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now', '+7 hours'))
@@ -201,6 +202,11 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
       format_version TEXT NOT NULL DEFAULT 'FORMAT_BARU' CHECK (format_version IN ('FORMAT_BARU', 'ARSIP_LAMA')),
       raw_metadata_json TEXT NULL,
       raw_extracted_json TEXT NULL,
+      calculation_notes TEXT NULL,
+      input_mode TEXT NULL,
+      evidence_filename TEXT NULL,
+      evidence_sha256 TEXT NULL,
+      approval_status TEXT NULL,
       reconciled_by_id TEXT NULL REFERENCES mst_users(mst_users_id),
       reconciled_at TEXT NULL,
       reconcile_reason TEXT NULL,
@@ -340,7 +346,8 @@ export function initializeSqliteDatabase(dbPath = env.sqliteDbPath, reset = fals
         'APPROVE', 'REJECT',
         'INGEST_PDF', 'RECONCILE', 'REQUEST_REMATCH', 'RELEASE_BATCH', 'HMI_SYNC', 'EXPORT',
         'DIGITAL_LOGBOOK', 'RECORD_MASS_BALANCE', 'HMI_USB_IMPORT', 'OFFLINE_LOGIN',
-        'USER_PASSWORD_CHANGED', 'USER_PROFILE_UPDATED', 'USER_PASSWORD_RESET'
+        'USER_PASSWORD_CHANGED', 'USER_PROFILE_UPDATED', 'USER_PASSWORD_RESET',
+        'LAB_RESULT_SUBMITTED', 'LAB_RESULT_APPROVED_L1', 'LAB_RESULT_APPROVED_FINAL', 'LAB_RESULT_REVISION_REQUIRED'
       )),
       entity_type TEXT NOT NULL,
       entity_id TEXT NULL,

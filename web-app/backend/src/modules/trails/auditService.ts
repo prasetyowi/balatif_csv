@@ -25,7 +25,11 @@ export type AuditActionType =
   | 'OFFLINE_LOGIN'
   | 'USER_PASSWORD_CHANGED'
   | 'USER_PROFILE_UPDATED'
-  | 'USER_PASSWORD_RESET';
+  | 'USER_PASSWORD_RESET'
+  | 'LAB_RESULT_SUBMITTED'
+  | 'LAB_RESULT_APPROVED_L1'
+  | 'LAB_RESULT_APPROVED_FINAL'
+  | 'LAB_RESULT_REVISION_REQUIRED';
 
 export interface AuditLogInput {
   actor_user_id?: string | null;

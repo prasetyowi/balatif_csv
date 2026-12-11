@@ -117,6 +117,7 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
 
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfTitle, setPdfTitle] = useState('');
+  const [attachmentFilename, setAttachmentFilename] = useState('');
 
   useEffect(() => {
     setFormatVersion(initialFormat);
@@ -204,6 +205,7 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
       setPdfTitle(
         `${rec.upstream_qc.sample_name} (${rec.downstream_lab.machine_code}) — SHA-256: ${rec.downstream_lab.sha256_checksum.slice(0, 16)}...`
       );
+      setAttachmentFilename(rec.downstream_lab.pdf_original_filename || 'lampiran');
       setPdfBlobUrl(url);
     } catch (err) {
       setError((err as Error).message);
@@ -646,10 +648,10 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
                     <button
                       type="button"
                       onClick={() => openPdf(rec)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold"
+                      className="tremor-btn-primary py-1.5 px-3 text-xs"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      Buka Laporan PDF Asli (Read-Only)
+                      Buka Lampiran
                     </button>
                   </div>
                 )}
@@ -668,21 +670,43 @@ export const BpomAuditPage: React.FC<{ initialFormat?: 'FORMAT_BARU' | 'ARSIP_LA
 
       {pdfBlobUrl && (
         <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <div className="text-sm font-bold text-slate-900">{pdfTitle}</div>
-              <button
-                type="button"
-                onClick={() => {
-                  URL.revokeObjectURL(pdfBlobUrl);
-                  setPdfBlobUrl(null);
-                }}
-                className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-600"
-              >
-                <X className="w-5 h-5" />
-              </button>
+          <div className="tremor-card w-full max-w-5xl h-[88vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3 border-b border-gray-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="text-sm font-semibold text-gray-900 dark:text-slate-50 truncate">
+                {pdfTitle}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={pdfBlobUrl}
+                  download={attachmentFilename || 'lampiran'}
+                  className="tremor-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  Unduh Lampiran
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    URL.revokeObjectURL(pdfBlobUrl);
+                    setPdfBlobUrl(null);
+                    setAttachmentFilename('');
+                  }}
+                  className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-slate-800 text-gray-500"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-            <iframe src={pdfBlobUrl} title={pdfTitle} className="flex-1 w-full border-0" />
+            {/\.(png|jpe?g|gif|webp)$/i.test(attachmentFilename) ? (
+              <div className="flex-1 overflow-auto bg-gray-100 dark:bg-slate-950 flex items-center justify-center p-4">
+                <img
+                  src={pdfBlobUrl}
+                  alt={pdfTitle}
+                  className="max-w-full max-h-full object-contain rounded border border-gray-200 dark:border-slate-800"
+                />
+              </div>
+            ) : (
+              <iframe src={pdfBlobUrl} title={pdfTitle} className="flex-1 w-full border-0 bg-white" />
+            )}
           </div>
         </div>
       )}

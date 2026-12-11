@@ -196,6 +196,11 @@ export class ApprovalService {
                     lr.analyzed_at AS lr_analyzed_at,
                     lr.match_status AS lr_match_status,
                     lr.release_status AS lr_release_status,
+                    lr.approval_status AS lr_approval_status,
+                    lr.calculation_notes AS lr_calculation_notes,
+                    lr.evidence_filename AS lr_evidence_filename,
+                    lr.evidence_sha256 AS lr_evidence_sha256,
+                    lr.input_mode AS lr_input_mode,
                     lr.pdf_original_filename AS lr_pdf_original_filename,
                     lr.format_version AS lr_format_version,
                     lr_m.machine_code AS lr_machine_code,
@@ -271,13 +276,21 @@ export class ApprovalService {
           analyzed_at: row.lr_analyzed_at,
           match_status: row.lr_match_status,
           release_status: row.lr_release_status,
+          approval_status: row.lr_approval_status,
+          calculation_notes: row.lr_calculation_notes,
+          evidence_filename: row.lr_evidence_filename,
+          evidence_sha256: row.lr_evidence_sha256,
+          input_mode: row.lr_input_mode,
           machine_code: row.lr_machine_code,
           batch_no: row.qc_batch_no,
           product_name: row.qc_product_name,
         };
         if (row.lr_format_version === 'FORMAT_BARU') {
-          pdfUrl = `/api/lab/results/${row.entity_id}/pdf`;
-          pdfFilename = row.lr_pdf_original_filename || 'hasil_uji.pdf';
+          pdfUrl =
+            row.lr_input_mode === 'MANUAL_INSTRUMENT'
+              ? `/api/lab/results/${row.entity_id}/evidence`
+              : `/api/lab/results/${row.entity_id}/pdf`;
+          pdfFilename = row.lr_evidence_filename || row.lr_pdf_original_filename || 'hasil_uji.pdf';
         }
       } else if (row.entity_type === 'PROD_BATCH') {
         summary = {
@@ -515,14 +528,17 @@ export class ApprovalService {
         if (decision === 'REJECT') {
           nextEntityStatus = rejectOutcome === 'OOS' ? 'OOS' : 'REJECTED';
           await tx.execute(
-            `UPDATE lab_results SET release_status = @relStatus, rejection_note = @note WHERE lab_results_id = @id`,
+            `UPDATE lab_results
+             SET release_status = @relStatus, approval_status = 'REVISION_REQUIRED', rejection_note = @note
+             WHERE lab_results_id = @id`,
             { id: entityId, relStatus: nextEntityStatus, note: cleanNote }
           );
         } else if (Number(approval.step_order) === 1) {
           nextEntityStatus = 'PENDING_PM';
           await tx.execute(
             `UPDATE lab_results
-             SET release_status = 'PENDING_PM', reviewed_by_id = @uid, reviewed_at = @now
+             SET release_status = 'PENDING_PM', approval_status = 'PENDING_MANAGER',
+                 reviewed_by_id = @uid, reviewed_at = @now
              WHERE lab_results_id = @id`,
             { id: entityId, uid: actor.mst_users_id, now }
           );
@@ -541,7 +557,8 @@ export class ApprovalService {
           nextEntityStatus = 'RELEASED';
           await tx.execute(
             `UPDATE lab_results
-             SET release_status = 'RELEASED', released_by_id = @uid, released_at = @now
+             SET release_status = 'RELEASED', approval_status = 'APPROVED',
+                 released_by_id = @uid, released_at = @now
              WHERE lab_results_id = @id`,
             { id: entityId, uid: actor.mst_users_id, now }
           );
@@ -555,15 +572,30 @@ export class ApprovalService {
             ip_address: ipAddress,
             module_name: 'LAB_RESULTS',
             action_type:
-              decision === 'REJECT'
+              lr.input_mode === 'MANUAL_INSTRUMENT'
+                ? decision === 'REJECT'
+                  ? 'LAB_RESULT_REVISION_REQUIRED'
+                  : nextEntityStatus === 'RELEASED'
+                  ? 'LAB_RESULT_APPROVED_FINAL'
+                  : 'LAB_RESULT_APPROVED_L1'
+                : decision === 'REJECT'
                 ? 'REJECT'
                 : nextEntityStatus === 'RELEASED'
                 ? 'RELEASE_BATCH'
                 : 'APPROVE',
             entity_type: 'lab_results',
             entity_id: entityId,
-            old_values: { release_status: lr.release_status },
-            new_values: { release_status: nextEntityStatus, ...auditSelfTrack },
+            old_values: { release_status: lr.release_status, approval_status: lr.approval_status },
+            new_values: {
+              release_status: nextEntityStatus,
+              approval_status:
+                decision === 'REJECT'
+                  ? 'REVISION_REQUIRED'
+                  : nextEntityStatus === 'RELEASED'
+                  ? 'APPROVED'
+                  : 'PENDING_MANAGER',
+              ...auditSelfTrack,
+            },
             notes: trackedNote,
           },
           tx

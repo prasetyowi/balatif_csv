@@ -718,6 +718,248 @@ router.get('/results/:id/pdf', auth_1.requireAuth, async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 });
+function getEvidenceMimeType(filename) {
+    const ext = path_1.default.extname(filename).toLowerCase();
+    if (ext === '.pdf')
+        return 'application/pdf';
+    if (ext === '.png')
+        return 'image/png';
+    if (ext === '.jpg' || ext === '.jpeg')
+        return 'image/jpeg';
+    if (ext === '.csv')
+        return 'text/csv; charset=utf-8';
+    if (ext === '.txt')
+        return 'text/plain; charset=utf-8';
+    return 'application/octet-stream';
+}
+router.get('/results/:id/evidence', auth_1.requireAuth, async (req, res) => {
+    try {
+        const id = String(req.params.id);
+        const db = await (0, database_1.getDb)();
+        const row = await db.queryOne(`SELECT lab_results_id, pdf_storage_path, pdf_original_filename, evidence_filename, sha256_checksum, security_level
+         FROM lab_results WHERE lab_results_id = @id`, { id });
+        if (!row) {
+            res.status(404).json({ error: 'Berkas bukti tidak ditemukan' });
+            return;
+        }
+        if (row.security_level > req.user.security_level) {
+            res.status(403).json({ error: 'Security level akun tidak mencukupi' });
+            return;
+        }
+        const fullPath = path_1.default.resolve(env_1.env.pdfStorageDir, row.pdf_storage_path);
+        if (!fullPath.startsWith(env_1.env.pdfStorageDir) || !fs_1.default.existsSync(fullPath)) {
+            res.status(404).json({ error: 'Berkas bukti fisik tidak ditemukan' });
+            return;
+        }
+        const buf = fs_1.default.readFileSync(fullPath);
+        const actualHash = crypto_1.default.createHash('sha256').update(buf).digest('hex');
+        if (actualHash !== row.sha256_checksum) {
+            res.status(409).json({
+                error: 'PERINGATAN INTEGRITAS ALCOA+: Checksum SHA-256 berkas bukti tidak cocok!',
+            });
+            return;
+        }
+        const fname = row.evidence_filename || row.pdf_original_filename;
+        res.setHeader('Content-Type', getEvidenceMimeType(fname));
+        res.setHeader('Content-Disposition', `inline; filename="${sanitizeFilename(fname)}"`);
+        res.setHeader('X-Content-SHA256', actualHash);
+        res.send(buf);
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+router.post('/manual-results', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('LAB_RESULTS', 'create'), upload.single('evidence_file'), async (req, res) => {
+    try {
+        const body = req.body || {};
+        let fileBuf = null;
+        let evidenceFilename = String(body.evidence_filename || '').trim();
+        if (req.file) {
+            fileBuf = req.file.buffer;
+            evidenceFilename = req.file.originalname || evidenceFilename || 'evidence.bin';
+        }
+        else if (body.evidence_base64) {
+            const rawB64 = String(body.evidence_base64).replace(/^data:[^;]+;base64,/, '');
+            fileBuf = Buffer.from(rawB64, 'base64');
+            evidenceFilename = evidenceFilename || 'evidence_capture.jpg';
+        }
+        if (!fileBuf || fileBuf.length === 0) {
+            res.status(400).json({
+                error: 'Lampiran file bukti (.csv, .txt, .pdf, .jpg, atau .png) wajib diunggah',
+            });
+            return;
+        }
+        const db = await (0, database_1.getDb)();
+        const computedSha256 = crypto_1.default.createHash('sha256').update(fileBuf).digest('hex');
+        const existingBySha = await db.queryOne(`SELECT lab_results_id, sample_name FROM lab_results WHERE sha256_checksum = @sha`, { sha: computedSha256 });
+        if (existingBySha) {
+            res.status(409).json({
+                error: `Duplikasi file bukti ditolak (SHA-256 sama dengan hasil uji '${existingBySha.sample_name}').`,
+                code: 'DUPLICATE_SHA256',
+            });
+            return;
+        }
+        const qcSampleId = body.qc_sample_id ? String(body.qc_sample_id).trim() : '';
+        const sampleNameInput = body.sample_name ? String(body.sample_name).trim() : '';
+        const qcSample = qcSampleId
+            ? await db.queryOne(`SELECT * FROM qc_samples WHERE qc_samples_id = @id`, { id: qcSampleId })
+            : sampleNameInput
+                ? await db.queryOne(`SELECT * FROM qc_samples WHERE LOWER(sample_name) = LOWER(@sn)`, {
+                    sn: sampleNameInput,
+                })
+                : null;
+        if (!qcSample) {
+            res.status(404).json({ error: 'Sampel QC di antrean tidak ditemukan' });
+            return;
+        }
+        const machineId = body.machine_id ? String(body.machine_id).trim() : '';
+        const machineCode = body.machine_code ? String(body.machine_code).trim().toUpperCase() : '';
+        const machine = machineId
+            ? await db.queryOne(`SELECT * FROM mst_machines WHERE mst_machines_id = @id`, { id: machineId })
+            : machineCode
+                ? await db.queryOne(`SELECT * FROM mst_machines WHERE UPPER(machine_code) = @code`, {
+                    code: machineCode,
+                })
+                : null;
+        if (!machine) {
+            res.status(404).json({ error: 'Instrumen/Mesin Lab tidak ditemukan di Master Mesin' });
+            return;
+        }
+        let parsedParams = [];
+        if (body.parameters) {
+            try {
+                const rawP = typeof body.parameters === 'string' ? JSON.parse(body.parameters) : body.parameters;
+                if (Array.isArray(rawP))
+                    parsedParams = rawP;
+            }
+            catch {
+                parsedParams = [];
+            }
+        }
+        const calculationNotes = body.calculation_notes ? String(body.calculation_notes).trim() : null;
+        const profileCode = String(machine.input_profile_code || 'STANDARD_NOTES').trim();
+        const evalRaw = String(body.evaluation_status || 'INFO').trim().toUpperCase();
+        const evaluationStatus = evalRaw === 'PASS' ? 'PASS' : evalRaw === 'FAIL' ? 'FAIL' : 'INFO';
+        const analyzedAt = body.analyzed_at ? String(body.analyzed_at) : (0, time_1.formatWibTimestamp)();
+        const analystName = body.analyst_name ? String(body.analyst_name).trim() : req.user.full_name;
+        const now = (0, time_1.formatWibTimestamp)();
+        const relStoragePath = storePdfReadOnly(fileBuf, evidenceFilename, computedSha256);
+        const priorSameMachine = await db.query(`SELECT lab_results_id, release_status, test_attempt_no
+         FROM lab_results
+         WHERE qc_sample_id = @qcId AND machine_id = @machineId
+         ORDER BY ingested_at DESC`, { qcId: qcSample.qc_samples_id, machineId: machine.mst_machines_id });
+        const latestPrior = priorSameMachine[0] ?? null;
+        const retestOfId = latestPrior && (latestPrior.release_status === 'REJECTED' || latestPrior.release_status === 'OOS')
+            ? latestPrior.lab_results_id
+            : null;
+        const nextAttemptNo = priorSameMachine.reduce((mx, row) => Math.max(mx, Number(row.test_attempt_no || 1)), 0) + 1;
+        const labResultId = await (0, database_1.withTransaction)(async (tx) => {
+            const newId = await tx.insert('lab_results', {
+                qc_sample_id: qcSample.qc_samples_id,
+                sample_name: qcSample.sample_name,
+                result_id: `MAN-${machine.machine_code}-${Date.now()}`,
+                template_code: profileCode,
+                instrument_serial_no: machine.serial_number || null,
+                method_name: body.method_name ? String(body.method_name).trim() : null,
+                evaluation_status: evaluationStatus,
+                machine_id: machine.mst_machines_id,
+                analyst_user_id: req.user.mst_users_id,
+                analyst_name: analystName,
+                analyzed_at: analyzedAt,
+                pdf_original_filename: evidenceFilename,
+                pdf_storage_path: relStoragePath,
+                pdf_size_bytes: fileBuf.length,
+                sha256_checksum: computedSha256,
+                match_status: 'MATCHED',
+                release_status: 'PENDING_SPV',
+                approval_status: 'PENDING_SUPERVISOR',
+                input_mode: 'MANUAL_INSTRUMENT',
+                evidence_filename: evidenceFilename,
+                evidence_sha256: computedSha256,
+                calculation_notes: calculationNotes,
+                retest_of_lab_result_id: retestOfId,
+                superseded_by_id: null,
+                test_attempt_no: nextAttemptNo,
+                format_version: 'FORMAT_BARU',
+                raw_extracted_json: JSON.stringify({
+                    profile: profileCode,
+                    parameters: parsedParams,
+                    calculation_notes: calculationNotes,
+                }),
+                security_level: 1,
+                ingested_at: now,
+            });
+            for (const p of parsedParams) {
+                if (!p || !p.param_name)
+                    continue;
+                await tx.insert('lab_result_parameters', {
+                    lab_result_id: newId,
+                    param_name: String(p.param_name).slice(0, 100),
+                    param_value_num: p.value_num !== undefined && p.value_num !== null && p.value_num !== ''
+                        ? Number(p.value_num)
+                        : null,
+                    param_value_text: String(p.value_text ?? p.value_num ?? '').slice(0, 255),
+                    unit: p.unit ? String(p.unit).slice(0, 30) : null,
+                    is_primary: p.is_primary ? 1 : 0,
+                });
+            }
+            if (retestOfId) {
+                await tx.execute(`UPDATE lab_results SET superseded_by_id = @newId WHERE lab_results_id = @prevId`, { newId, prevId: retestOfId });
+            }
+            const waitMin = qcSample.started_at
+                ? (0, time_1.diffMinutes)(qcSample.sampled_at, qcSample.started_at)
+                : (0, time_1.diffMinutes)(qcSample.sampled_at, analyzedAt);
+            await tx.execute(`UPDATE qc_samples
+           SET status = 'ANALYZED',
+               started_at = COALESCE(started_at, @analyzedAt),
+               completed_at = @analyzedAt,
+               waiting_time_minutes = COALESCE(waiting_time_minutes, @waitMin)
+           WHERE qc_samples_id = @id AND status IN ('QUEUED', 'IN_PROGRESS')`, { id: qcSample.qc_samples_id, analyzedAt, waitMin });
+            await approvalService_1.ApprovalService.enqueueStep({
+                entity_type: 'LAB_RESULT_RELEASE',
+                entity_id: newId,
+                submitted_by_id: req.user.mst_users_id,
+                required_approval_level: 1,
+                step_order: 1,
+                note: `Verifikasi hasil uji ${qcSample.sample_name} (${machine.machine_code})`,
+            }, tx);
+            await (0, auditService_1.recordAudit)({
+                actor_user_id: req.user.mst_users_id,
+                actor_username: req.user.username,
+                actor_role: req.user.role_code,
+                ip_address: req.clientIp || '127.0.0.1',
+                module_name: 'QC_LABS_MANUAL',
+                action_type: 'LAB_RESULT_SUBMITTED',
+                entity_type: 'lab_results',
+                entity_id: newId,
+                new_values: {
+                    sample_name: qcSample.sample_name,
+                    machine_code: machine.machine_code,
+                    input_profile_code: profileCode,
+                    evidence_filename: evidenceFilename,
+                    evidence_sha256: computedSha256,
+                    approval_status: 'PENDING_SUPERVISOR',
+                },
+                notes: `Submit hasil alat ${machine.machine_code} untuk sampel ${qcSample.sample_name} (SHA-256: ${computedSha256.slice(0, 12)}...)`,
+            }, tx);
+            return newId;
+        });
+        res.status(201).json({
+            lab_results_id: labResultId,
+            sample_name: qcSample.sample_name,
+            machine_code: machine.machine_code,
+            input_profile_code: profileCode,
+            approval_status: 'PENDING_SUPERVISOR',
+            release_status: 'PENDING_SPV',
+            evidence_filename: evidenceFilename,
+            evidence_sha256: computedSha256,
+            parameters_count: parsedParams.length,
+        });
+    }
+    catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
 router.post('/ingest-errors', auth_1.requireAgentApiKey, async (req, res) => {
     try {
         const body = req.body || {};

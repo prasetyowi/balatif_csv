@@ -27,6 +27,7 @@ const machineSchema = z.object({
   hmi_connection_config: z.string().nullable().optional(),
   serial_number: z.string().max(80).nullable().optional(),
   pdf_template_code: z.string().max(50).nullable().optional(),
+  input_profile_code: z.string().max(50).nullable().optional(),
   is_active: z.boolean().optional().default(true),
 });
 
@@ -222,6 +223,7 @@ router.post(
           hmi_connection_config: d.hmi_connection_config ?? null,
           serial_number: d.serial_number ? d.serial_number.trim() : null,
           pdf_template_code: d.pdf_template_code ? d.pdf_template_code.trim() : null,
+          input_profile_code: d.input_profile_code ? d.input_profile_code.trim() : 'STANDARD_NOTES',
           is_active: d.is_active ? 1 : 0,
           created_at: now,
           updated_at: now,
@@ -319,6 +321,7 @@ router.put(
       if (d.hmi_connection_config !== undefined) setField('hmi_connection_config', d.hmi_connection_config);
       if (d.serial_number !== undefined) setField('serial_number', d.serial_number ? d.serial_number.trim() : null);
       if (d.pdf_template_code !== undefined) setField('pdf_template_code', d.pdf_template_code ? d.pdf_template_code.trim() : null);
+      if (d.input_profile_code !== undefined) setField('input_profile_code', d.input_profile_code ? d.input_profile_code.trim() : null);
       if (d.is_active !== undefined) setField('is_active', d.is_active ? 1 : 0);
 
       if (updates.length === 0) {

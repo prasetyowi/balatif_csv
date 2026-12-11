@@ -21,6 +21,7 @@ const machineSchema = zod_1.z.object({
     hmi_connection_config: zod_1.z.string().nullable().optional(),
     serial_number: zod_1.z.string().max(80).nullable().optional(),
     pdf_template_code: zod_1.z.string().max(50).nullable().optional(),
+    input_profile_code: zod_1.z.string().max(50).nullable().optional(),
     is_active: zod_1.z.boolean().optional().default(true),
 });
 async function getMachineUsageReferences(db, machineId) {
@@ -171,6 +172,7 @@ router.post('/', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER_M
                 hmi_connection_config: d.hmi_connection_config ?? null,
                 serial_number: d.serial_number ? d.serial_number.trim() : null,
                 pdf_template_code: d.pdf_template_code ? d.pdf_template_code.trim() : null,
+                input_profile_code: d.input_profile_code ? d.input_profile_code.trim() : 'STANDARD_NOTES',
                 is_active: d.is_active ? 1 : 0,
                 created_at: now,
                 updated_at: now,
@@ -254,6 +256,8 @@ router.put('/:id', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('MASTER
             setField('serial_number', d.serial_number ? d.serial_number.trim() : null);
         if (d.pdf_template_code !== undefined)
             setField('pdf_template_code', d.pdf_template_code ? d.pdf_template_code.trim() : null);
+        if (d.input_profile_code !== undefined)
+            setField('input_profile_code', d.input_profile_code ? d.input_profile_code.trim() : null);
         if (d.is_active !== undefined)
             setField('is_active', d.is_active ? 1 : 0);
         if (updates.length === 0) {

@@ -64,6 +64,7 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
     pic_user_id: '',
     watch_folder_path: '',
     hmi_connection_config: '',
+    input_profile_code: 'STANDARD_NOTES',
     is_active: true,
   });
 
@@ -132,6 +133,7 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
       pic_user_id: '',
       watch_folder_path: '',
       hmi_connection_config: '',
+      input_profile_code: 'STANDARD_NOTES',
       is_active: true,
     });
     setShowModal(true);
@@ -152,6 +154,7 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
       pic_user_id: m.pic_user_id || '',
       watch_folder_path: m.watch_folder_path || '',
       hmi_connection_config: m.hmi_connection_config || '',
+      input_profile_code: (m as any).input_profile_code || 'STANDARD_NOTES',
       is_active: Boolean(m.is_active),
     });
     setShowModal(true);
@@ -201,6 +204,7 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
         pic_user_id: form.pic_user_id || null,
         watch_folder_path: form.watch_folder_path || null,
         hmi_connection_config: form.hmi_connection_config || null,
+        input_profile_code: form.area === 'LAB' ? form.input_profile_code || 'STANDARD_NOTES' : null,
       };
       if (editing) {
         await apiFetch(`/api/machines/${editing.mst_machines_id}`, {
@@ -585,6 +589,24 @@ export const MachinesPage: React.FC<{ initialArea?: 'ALL' | 'LAB' | 'PRODUKSI' }
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
                 />
               </div>
+              {form.area === 'LAB' && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Profil Form Input QC Labs
+                  </label>
+                  <select
+                    value={form.input_profile_code}
+                    onChange={(e) => setForm({ ...form, input_profile_code: e.target.value })}
+                    className="tremor-input text-xs"
+                  >
+                    <option value="STANDARD_NOTES">STANDARD_NOTES (Default + Keterangan Perhitungan)</option>
+                    <option value="PH_SEVENCOMPACT">PH_SEVENCOMPACT (SevenCompact pH Meter)</option>
+                    <option value="TOC_450">TOC_450 (450TOC Analyzer)</option>
+                    <option value="OHAUS_SCALE">OHAUS_SCALE (Timbangan OHAUS)</option>
+                    <option value="CONDUCTIVITY">CONDUCTIVITY (Alat Conductivity)</option>
+                  </select>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   HMI Connection Config JSON (Khusus Mesin HMI)

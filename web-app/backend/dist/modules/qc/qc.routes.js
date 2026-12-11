@@ -93,7 +93,8 @@ router.get('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('QC
                 return `@${k}`;
             });
             const linkedLabs = await db.query(`SELECT lr.qc_sample_id, lr.lab_results_id, lr.analyzed_at, lr.analyst_name,
-                  lr.match_status, lr.release_status, lr.ingested_at, m.machine_code
+                  lr.match_status, lr.release_status, lr.approval_status, lr.rejection_note,
+                  lr.input_mode, lr.evidence_filename, lr.ingested_at, m.machine_code
            FROM lab_results lr
            INNER JOIN mst_machines m ON m.mst_machines_id = lr.machine_id
            WHERE lr.qc_sample_id IN (${ph.join(', ')})
@@ -124,6 +125,10 @@ router.get('/samples', auth_1.requireAuth, (0, rbac_1.requireMenuPermission)('QC
                 analyst_name: latestLab?.analyst_name ?? null,
                 match_status: latestLab?.match_status ?? null,
                 release_status: latestLab?.release_status ?? null,
+                approval_status: latestLab?.approval_status ?? null,
+                rejection_note: latestLab?.rejection_note ?? null,
+                input_mode: latestLab?.input_mode ?? null,
+                evidence_filename: latestLab?.evidence_filename ?? null,
                 machine_code: machineCodes.length > 0 ? machineCodes.join(', ') : null,
                 lab_results_count: linked.length,
                 waiting_time_minutes: waitMin,

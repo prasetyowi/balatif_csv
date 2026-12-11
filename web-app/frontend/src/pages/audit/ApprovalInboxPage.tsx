@@ -315,12 +315,23 @@ export const ApprovalInboxPage: React.FC = () => {
                   </td>
                   <td className="py-3 px-3">
                     {item.entity_type === 'LAB_RESULT_RELEASE' && (
-                      <div>
+                      <div className="space-y-1">
                         <div className="font-mono font-bold">{item.summary.sample_name}</div>
                         <div className="text-slate-500">
                           {item.summary.machine_code} • Batch {item.summary.batch_no || '-'} •{' '}
                           {item.summary.analyst_name}
                         </div>
+                        {item.summary.calculation_notes && (
+                          <div className="text-[11px] bg-gray-50 border border-gray-200 rounded p-1.5 text-gray-700">
+                            <strong>Keterangan:</strong> {item.summary.calculation_notes}
+                          </div>
+                        )}
+                        {item.summary.evidence_filename && (
+                          <div className="text-[11px] text-gray-500 font-mono">
+                            Bukti: {item.summary.evidence_filename} (
+                            {String(item.summary.evidence_sha256 || '').slice(0, 12)}...)
+                          </div>
+                        )}
                       </div>
                     )}
                     {item.entity_type === 'LAB_RESULT_REMATCH' && (

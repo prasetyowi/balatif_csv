@@ -14,6 +14,7 @@ import { apiFetch } from '../../lib/api';
 import { formatDateTime } from '../../lib/datetime';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { DataTableToolbar } from '../../components/DataTableToolbar';
+import { ManualInstrumentModal } from '../../components/ManualInstrumentModal';
 import { useAuth } from '../../context/AuthContext';
 
 interface ProductOption {
@@ -45,6 +46,8 @@ interface QcSampleRow {
   waiting_time_minutes: number | null;
   testing_duration_minutes: number | null;
   lab_results_count?: number;
+  approval_status?: string | null;
+  rejection_note?: string | null;
 }
 
 interface UnmatchedLabRow {
@@ -88,6 +91,10 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
   const [unmatchedSortDir, setUnmatchedSortDir] = useState<'ASC' | 'DESC'>('DESC');
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
+  const [queueStatusTab, setQueueStatusTab] = useState<
+    'ALL' | 'QUEUED' | 'REVISION_REQUIRED' | 'PENDING_APPROVAL' | 'APPROVED'
+  >('ALL');
+  const [manualSampleTarget, setManualSampleTarget] = useState<QcSampleRow | null>(null);
   const [queueSearch, setQueueSearch] = useState('');
   const [sortBy, setSortBy] = useState('priority');
   const [sortDir, setSortDir] = useState<'ASC' | 'DESC'>('DESC');
@@ -587,18 +594,24 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
                 Antrean Buffer Sampel QC ({samples.length})
               </h2>
               <div className="flex flex-wrap gap-1.5">
-                {['', 'QUEUED', 'IN_PROGRESS', 'ANALYZED', 'RECONCILED'].map((st) => (
+                {[
+                  { id: 'ALL', label: 'Semua' },
+                  { id: 'QUEUED', label: 'Menunggu Uji' },
+                  { id: 'REVISION_REQUIRED', label: 'Perlu Revisi' },
+                  { id: 'PENDING_APPROVAL', label: 'Menunggu Approval' },
+                  { id: 'APPROVED', label: 'Approved' },
+                ].map((t) => (
                   <button
-                    key={st || 'ALL'}
+                    key={t.id}
                     type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-2.5 py-1 rounded text-xs font-semibold border ${
-                      statusFilter === st
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-600 border-slate-200'
+                    onClick={() => setQueueStatusTab(t.id as any)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                      queueStatusTab === t.id
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
                     }`}
                   >
-                    {st || 'Semua'}
+                    {t.label}
                   </button>
                 ))}
               </div>
@@ -652,7 +665,23 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {samples.map((s) => (
+                  {samples
+                    .filter((s) => {
+                      const ap = String(s.approval_status || '').toUpperCase();
+                      if (queueStatusTab === 'QUEUED') return s.status === 'QUEUED' || s.status === 'IN_PROGRESS';
+                      if (queueStatusTab === 'REVISION_REQUIRED') return ap === 'REVISION_REQUIRED';
+                      if (queueStatusTab === 'PENDING_APPROVAL') {
+                        return ap === 'PENDING_SUPERVISOR' || ap === 'PENDING_MANAGER';
+                      }
+                      if (queueStatusTab === 'APPROVED') return ap === 'APPROVED';
+                      return true;
+                    })
+                    .sort((a, b) => {
+                      const aRev = String(a.approval_status || '') === 'REVISION_REQUIRED' ? 0 : 1;
+                      const bRev = String(b.approval_status || '') === 'REVISION_REQUIRED' ? 0 : 1;
+                      return aRev - bRev;
+                    })
+                    .map((s) => (
                     <tr key={s.qc_samples_id} className="hover:bg-slate-50/70">
                       <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -730,6 +759,18 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
                             )}
                             {s.status}
                           </span>
+                          {(s.status === 'QUEUED' ||
+                            s.status === 'IN_PROGRESS' ||
+                            s.approval_status === 'REVISION_REQUIRED') &&
+                            can('LAB_RESULTS', 'create') && (
+                              <button
+                                type="button"
+                                onClick={() => setManualSampleTarget(s)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium"
+                              >
+                                + Input Hasil Alat
+                              </button>
+                            )}
                           {s.status === 'QUEUED' && can('LAB_RESULTS', 'create') && (
                             <button
                               type="button"
@@ -741,6 +782,11 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
                             </button>
                           )}
                         </div>
+                        {s.approval_status === 'REVISION_REQUIRED' && s.rejection_note && (
+                          <div className="mt-1 p-1.5 rounded bg-rose-50 border border-rose-200 text-[11px] text-rose-700">
+                            <strong>Perlu Revisi:</strong> {s.rejection_note}
+                          </div>
+                        )}
                         {s.machine_code && (
                           <div className="text-[11px] text-slate-500 mt-0.5">
                             {s.machine_code} • {s.analyst_name}
@@ -997,6 +1043,15 @@ export const QcAndonPage: React.FC<{ initialTab?: 'queue' | 'unmatched' }> = ({
           </form>
         </div>
       )}
+      <ManualInstrumentModal
+        sample={manualSampleTarget}
+        onClose={() => setManualSampleTarget(null)}
+        onSuccess={(msg) => {
+          setMessage(msg);
+          loadSamples(1);
+          window.dispatchEvent(new Event('balatif:refresh-approval-badge'));
+        }}
+      />
     </div>
   );
 };
